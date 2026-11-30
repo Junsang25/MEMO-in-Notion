@@ -143,7 +143,7 @@ namespace NotionSticky
         {
             _tray = new System.Windows.Forms.NotifyIcon
             {
-                Icon = MakeTrayIcon(),
+                Icon = LoadTrayIcon(),
                 Visible = true,
                 Text = "Notion Sticky",
             };
@@ -158,24 +158,11 @@ namespace NotionSticky
             _tray.DoubleClick += (s, a) => ShowList();
         }
 
-        private static System.Drawing.Icon MakeTrayIcon()
+        /// <summary>exe와 같은 아이콘(app.ico)에서 트레이 크기에 맞는 것을 고른다.</summary>
+        private static System.Drawing.Icon LoadTrayIcon()
         {
-            using var bmp = new System.Drawing.Bitmap(32, 32);
-            using (var g = System.Drawing.Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                g.Clear(System.Drawing.Color.Transparent);
-                using var body = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 233, 140));
-                using var head = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(240, 200, 60));
-                using var pen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(120, 90, 20), 2);
-                g.FillRectangle(body, 3, 3, 26, 26);
-                g.FillRectangle(head, 3, 3, 26, 7);
-                g.DrawRectangle(pen, 3, 3, 26, 26);
-                using var linePen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(150, 120, 60), 2);
-                g.DrawLine(linePen, 8, 15, 24, 15);
-                g.DrawLine(linePen, 8, 21, 20, 21);
-            }
-            return System.Drawing.Icon.FromHandle(bmp.GetHicon());
+            using var stream = GetResourceStream(new Uri("pack://application:,,,/app.ico")).Stream;
+            return new System.Drawing.Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize);
         }
 
         // ---------- 메모 창 ----------

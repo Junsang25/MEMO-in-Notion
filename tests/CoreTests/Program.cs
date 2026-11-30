@@ -278,6 +278,7 @@ namespace CoreTests
             store.Data.Notes.Remove(blank);
 
             Console.WriteLine("[예전 데이터 옮기기]");
+            Directory.CreateDirectory(dir);
             var oldPath = Path.Combine(dir, "old.json");
             File.WriteAllText(oldPath, """
                 {"Version":1,"Notes":[

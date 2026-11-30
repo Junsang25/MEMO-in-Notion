@@ -10,7 +10,9 @@
                 <Button DockPanel.Dock="Right" Content="닫기" IsCancel="True" Click="Close_Click" />
                 <Button DockPanel.Dock="Right" Content="저장" Margin="0,0,6,0" Click="Save_Click" />
                 <Button x:Name="DisconnectButton" DockPanel.Dock="Left" Content="연결 끊기" Click="Disconnect_Click" />
-                <TextBlock />
+                <Button x:Name="UpdateButton" DockPanel.Dock="Left" Content="업데이트" Margin="6,0,0,0" Click="Update_Click" />
+                <TextBlock x:Name="UpdateText" VerticalAlignment="Center" Margin="8,0" FontSize="12"
+                           TextWrapping="Wrap" />
             </DockPanel>
         </Border>
 
@@ -83,7 +85,7 @@
                 <TextBlock Style="{StaticResource H2}" Text="Notion DB 모양" />
                 <TextBlock Style="{StaticResource Help}" FontSize="12">
                     메모 1개 = 페이지 1개. 페이지 본문의 한 줄 = 메모의 한 줄.
-                    <LineBreak />속성: 이름(첫 줄이 자동으로 들어감), 폴더(선택), 색상(선택).
+                    <LineBreak />속성: 이름(메모의 제목), 폴더(선택), 색상(선택).
                     <LineBreak />Notion에서 '폴더' 값을 바꾸거나 페이지를 지우면 앱에 반영됩니다.
                 </TextBlock>
             </StackPanel>

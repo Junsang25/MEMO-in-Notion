@@ -296,6 +296,33 @@ namespace CoreTests
             var store2 = new NoteStore(store.FilePath);
             Check(store2.Data.Notes.Count == store.Data.Notes.Count && store2.Find(n.Id)!.Text == n.Text, "JSON 저장 후 다시 읽기");
 
+            Console.WriteLine("[업데이트]");
+            var release = """
+                {"target_commitish":"abc123","assets":[{"name":"NotionSticky.exe","size":3,
+                 "digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                 "browser_download_url":"https://github.com/Junsang25/MEMO-in-Notion/releases/download/latest/NotionSticky.exe"}]}
+                """;
+            var latest = Updater.ParseRelease(release);
+            Check(!Updater.IsNewer(Updater.CommitOf("0.1.0+abc123"), latest) && Updater.IsNewer(Updater.CommitOf("0.1.0+old"), latest)
+                  && Updater.IsNewer(Updater.CommitOf("0.1.0"), latest), "버전 비교");
+            try { Updater.ParseRelease(release.Replace("github.com/Junsang25", "example.com/x")); Check(false, "다른 주소는 거절"); }
+            catch (InvalidDataException) { Check(true, "다른 주소는 거절"); }
+
+            var exePath = Path.Combine(dir, "app.exe");
+            var newPath = Path.Combine(dir, "download.exe");
+            File.WriteAllText(exePath, "old");
+            File.WriteAllText(newPath, "bad");
+            try { Updater.Verify(latest, newPath); Check(false, "확인값이 다르면 거절"); }
+            catch (InvalidDataException) { Check(!File.Exists(newPath), "확인값이 다르면 거절"); }
+            File.WriteAllText(newPath, "abc");
+            Updater.Verify(latest, newPath);
+            Updater.Swap(exePath, newPath);
+            Check(File.ReadAllText(exePath) == "abc" && File.ReadAllText(exePath + ".old") == "old", "파일 바꾸기");
+            try { Updater.Swap(exePath, newPath); Check(false, "새 파일이 없으면 되돌림"); }
+            catch (IOException) { Check(File.ReadAllText(exePath) == "abc", "새 파일이 없으면 되돌림"); }
+            Updater.CleanUp(exePath);
+            Check(!File.Exists(exePath + ".old"), "예전 파일 정리");
+
             Console.WriteLine("[ID 읽기]");
             Check(NotionIds.FromUrlOrId("https://www.notion.so/myws/Sticky-Notes-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?v=abc") == "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d", "Notion 링크에서 ID");
 

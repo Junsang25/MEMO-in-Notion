@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -26,21 +26,27 @@ namespace NotionSticky
         private System.Windows.Forms.NotifyIcon? _tray;
         private DispatcherTimer _tick = null!;
         private DispatcherTimer _saveTimer = null!;
-        private Mutex? _mutex;
+        private SingleInstance? _instance;
         private NotionClient? _client;
         private bool _quitting;
+        private string? _restartPath;
 
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
 
-            _mutex = new Mutex(true, @"Local\NotionSticky_SingleInstance", out bool created);
-            if (!created)
+            _instance = new SingleInstance();
+            if (!_instance.TryOwn(TimeSpan.Zero))
             {
-                MessageBox.Show("Notion Sticky가 이미 실행 중입니다.\n작업 표시줄 오른쪽의 아이콘을 확인하세요.", "Notion Sticky");
-                _mutex = null;
-                Shutdown();
-                return;
+                // 이미 켜져 있으면 그 앱의 창을 띄우고 끝낸다.
+                if (_instance.AskRunningAppToShow(TimeSpan.FromSeconds(2))) { Shutdown(); return; }
+                // 대답이 없으면 종료 중일 수 있다. 끝날 때까지 기다렸다가 이어서 켠다.
+                if (!_instance.TryOwn(TimeSpan.FromSeconds(15)))
+                {
+                    MessageBox.Show("먼저 켜진 Notion Sticky가 응답하지 않습니다.\n작업 관리자에서 NotionSticky를 끝낸 뒤 다시 실행하세요.", "Notion Sticky");
+                    Shutdown();
+                    return;
+                }
             }
 
             DispatcherUnhandledException += (s, a) =>
@@ -50,6 +56,7 @@ namespace NotionSticky
             };
 
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NotionSticky");
+            if (Environment.ProcessPath is string exe) Updater.CleanUp(exe);
             Store = new NoteStore(Path.Combine(dir, "data.json"));
             Sync = new SyncEngine(Store);
             Sync.NoteUpdatedRemotely += n =>
@@ -82,6 +89,13 @@ namespace NotionSticky
             if (open.Count == 0 && Store.Data.Notes.Count > 0) ShowList();
 
             if (Store.Data.Settings.TokenProtected == null) ShowSettings();
+
+            _instance.Listen(() =>
+            {
+                if (_quitting) return false;
+                Dispatcher.BeginInvoke(new Action(ShowFromSecondRun));
+                return true;
+            });
         }
 
         /// <summary>종료 중에는 창이 닫혀도 "메모를 닫음"으로 기록하지 않는다 (다음 실행 때 다시 열리도록).</summary>
@@ -98,7 +112,10 @@ namespace NotionSticky
         {
             if (Store != null) SaveNow();
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
-            _mutex?.ReleaseMutex();
+            _instance?.Dispose();
+            // 업데이트한 경우: 이 앱이 자리를 비운 뒤에 새 exe를 켠다.
+            if (_restartPath != null)
+                Process.Start(new ProcessStartInfo(_restartPath) { UseShellExecute = true });
             base.OnExit(e);
         }
 
@@ -306,6 +323,17 @@ namespace NotionSticky
             _list.Activate();
         }
 
+        /// <summary>켜져 있는 상태에서 앱을 다시 실행했을 때: 메모 목록을 맨 앞에 띄운다.</summary>
+        private void ShowFromSecondRun()
+        {
+            if (_quitting) return;
+            ShowList();
+            if (_list == null) return;
+            _list.Topmost = true;
+            _list.Topmost = false;
+            _list.Activate();
+        }
+
         public void ShowSettings()
         {
             if (_settings == null)
@@ -333,6 +361,12 @@ namespace NotionSticky
                 _tray?.ShowBalloonTip(3000, "Notion Sticky", "메모 저장 실패: " + ex.Message, System.Windows.Forms.ToolTipIcon.Error);
             }
             NotesChanged?.Invoke();
+        }
+
+        public Task RestartAsync(string exePath)
+        {
+            _restartPath = exePath;
+            return QuitAsync();
         }
 
         public async Task QuitAsync()

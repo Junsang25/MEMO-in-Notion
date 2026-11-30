@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -269,6 +271,42 @@ namespace NotionSticky
             A.SaveNow();
             A.ConnectFromSettings();
             UpdateCurrent();
+        }
+
+        private async void Update_Click(object sender, RoutedEventArgs e)
+        {
+            var exe = Environment.ProcessPath;
+            if (exe == null) return;
+            UpdateButton.IsEnabled = false;
+            try
+            {
+                using var http = Updater.CreateHttp();
+                UpdateText.Text = "확인 중…";
+                var latest = await Updater.CheckAsync(http);
+                var version = Assembly.GetExecutingAssembly()
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+                if (!Updater.IsNewer(Updater.CommitOf(version), latest))
+                {
+                    UpdateText.Text = "✔ 최신 버전입니다.";
+                    return;
+                }
+
+                var answer = MessageBox.Show(this,
+                    "새 버전이 있습니다. 지금 업데이트할까요?\n파일을 받은 뒤 앱이 다시 켜집니다. 메모와 설정은 그대로 남습니다.",
+                    "업데이트", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer != MessageBoxResult.Yes) { UpdateText.Text = ""; return; }
+
+                var temp = Path.Combine(Path.GetTempPath(), "NotionSticky-update.exe");
+                var progress = new Progress<int>(p => UpdateText.Text = $"받는 중… {p}%");
+                await Updater.DownloadAsync(http, latest, temp, progress);
+                Updater.Swap(exe, temp);
+                await A.RestartAsync(exe);
+            }
+            catch (Exception ex)
+            {
+                UpdateText.Text = "⚠ 업데이트 실패: " + Explain(ex);
+            }
+            finally { UpdateButton.IsEnabled = true; }
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();

@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -78,7 +79,9 @@ namespace NotionSticky
                 _suppress = false;
             }
             ApplyColor();
-            FolderLabel.Text = Note.Folder.Length > 0 ? "📁 " + Note.Folder : "";
+            var folderText = Note.Folder.Length > 0 ? "📁 " + Note.Folder : "";
+            // Notion에서 정한 제목은 본문에 없으므로 위쪽 막대에 보여 준다.
+            FolderLabel.Text = string.Join("  ", new[] { Note.FixedTitle ?? "", folderText }.Where(s => s.Length > 0));
             Title = Note.Title;
         }
 

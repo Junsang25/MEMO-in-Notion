@@ -20,6 +20,9 @@ namespace NotionSticky.Core
         public string Id { get; set; } = "";
         public string Type { get; set; } = "paragraph";
         public string Text { get; set; } = "";
+        /// <summary>블록의 종류별 내용(JSON). 글자 서식(rich_text)과 체크 표시 등을 지키는 데 쓴다.</summary>
+        public string? Data { get; set; }
+        public bool HasChildren { get; set; }
     }
 
     /// <summary>마지막으로 Notion과 맞춘 상태.</summary>
@@ -30,6 +33,8 @@ namespace NotionSticky.Core
         public string? SyncedText { get; set; }
         /// <summary>Notion 페이지의 last_edited_time (분 단위로 잘려서 온다).</summary>
         public string? LastEdited { get; set; }
+        /// <summary>마지막으로 확인한 Notion 페이지 제목.</summary>
+        public string? Title { get; set; }
     }
 
     public class Note
@@ -41,6 +46,9 @@ namespace NotionSticky.Core
         public string Text { get; set; } = "";
         public string Color { get; set; } = NoteColors.Default;
         public string Folder { get; set; } = "";
+
+        /// <summary>Notion에서 정한 제목. 있으면 앱이 제목을 바꾸지 않는다. 없으면 첫 줄이 제목이 된다.</summary>
+        public string? FixedTitle { get; set; }
 
         // 창 위치/크기는 이 PC에만 저장한다.
         public double? Left { get; set; }
@@ -60,7 +68,7 @@ namespace NotionSticky.Core
         public string? SyncError { get; set; }
         public RemoteState Remote { get; set; } = new();
 
-        [JsonIgnore] public string Title => NoteText.TitleOf(Text);
+        [JsonIgnore] public string Title => FixedTitle ?? NoteText.TitleOf(Text);
     }
 
     public class AppSettings

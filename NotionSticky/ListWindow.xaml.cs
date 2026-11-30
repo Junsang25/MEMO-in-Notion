@@ -61,7 +61,8 @@ namespace NotionSticky
                     .Where(n => !n.PendingDelete)
                     .Where(n => folder == AllFolders || (folder == NoFolder ? n.Folder.Length == 0 : n.Folder == folder))
                     .Where(n => q.Length == 0 || n.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase)
-                                              || n.Folder.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+                                              || n.Folder.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                                              || n.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase))
                     .OrderByDescending(n => n.UpdatedAt)
                     .Select(ToItem)
                     .ToList();
@@ -74,6 +75,8 @@ namespace NotionSticky
         private static NoteItem ToItem(Note n)
         {
             var preview = n.Text.Trim().Length == 0 ? "(빈 메모)" : n.Text.Trim();
+            if (n.FixedTitle != null)
+                preview = n.Text.Trim().Length == 0 ? n.FixedTitle : n.FixedTitle + "\n" + n.Text.Trim();
             if (preview.Length > 300) preview = preview.Substring(0, 300);
             var info = new List<string>();
             if (n.Folder.Length > 0) info.Add("📁 " + n.Folder);

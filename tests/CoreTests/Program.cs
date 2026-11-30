@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using NotionSticky.Core;
 
@@ -184,6 +185,55 @@ namespace CoreTests
                 if (!n.Remote.Blocks.Select(b => b.Id).SequenceEqual(p.Children.Select(c => c.Id))) { allOk = false; Console.WriteLine($"   블록 ID 불일치 at {i}"); break; }
             }
             Check(allOk, "무작위 편집 후 본문/블록이 Notion과 같음");
+
+            Console.WriteLine("[기존 페이지의 제목·서식·내용 지키기]");
+            clock = clock.AddMinutes(5);
+            var old = fake.AddPageExternally(info.DataSourceId, "원래 제목", "굵은 글", "보통 글", "할 일", "토글", "첫째\n둘째");
+            old.Children[0].Data = JsonNode.Parse("""
+                {"rich_text":[
+                  {"type":"text","text":{"content":"굵은"},"annotations":{"bold":true},"plain_text":"굵은"},
+                  {"type":"text","text":{"content":" 글"},"plain_text":" 글"}]}
+                """)!.AsObject();
+            old.Children[2].Type = "to_do";
+            old.Children[2].Data = JsonNode.Parse("""
+                {"checked":true,"rich_text":[{"type":"text","text":{"content":"할 일"},"plain_text":"할 일"}]}
+                """)!.AsObject();
+            old.Children[3].HasChildren = true;
+            await engine.RunOnceAsync(true);
+            var o = store.FindByPage(old.Id)!;
+            Check(o.Title == "원래 제목", "가져온 메모는 Notion 제목을 씀");
+            bool Bold(FakeNotion.Block b) => b.Data?["rich_text"]?[0]?["annotations"]?["bold"]?.GetValue<bool>() == true;
+
+            o.Color = "초록"; engine.MarkMetaChanged(o); await engine.RunOnceAsync(false);
+            Check(old.Props["이름"] == "원래 제목" && old.Props["색상"] == "초록", "색상을 바꿔도 제목 유지");
+
+            o.Text = o.Text.Replace("굵은 글", "굵은 새 글"); engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
+            Check(old.Props["이름"] == "원래 제목" && fake.TextOf(old) == o.Text, "본문을 고쳐도 제목 유지");
+            Check(Bold(old.Children[0]) && old.Children[0].Data!["rich_text"]!.AsArray().Count >= 2, "고친 줄의 굵게 유지");
+
+            var ids = old.Children.Select(c => c.Id).ToList();
+            o.Text = o.Text.Replace("둘째", "둘째 고침"); engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
+            Check(old.Children.Select(c => c.Id).SequenceEqual(ids) && fake.TextOf(old) == o.Text, "여러 줄 블록의 한 줄 수정 → 블록 유지");
+
+            o.Text = "새 첫 줄\n" + o.Text; engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
+            Check(fake.TextOf(old) == o.Text && Bold(old.Children[1]), "맨 앞에 줄을 넣어도 서식 유지");
+            Check(old.Children.Skip(2).Select(c => c.Id).SequenceEqual(ids.Skip(1)), "맨 앞에 넣을 때 나머지 블록은 그대로");
+            Check(old.Children[3].Type == "to_do" && old.Children[3].Data!["checked"]!.GetValue<bool>(), "체크 표시 유지");
+
+            o.Text = o.Text.Replace("\n토글", ""); engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
+            Check(old.Children.Any(c => c.Id == ids[3] && c.Text == "") && fake.TextOf(old) == o.Text, "하위 내용이 있는 블록은 지우지 않고 비움");
+
+            clock = clock.AddMinutes(3);
+            fake.SetProp(p, "이름", "Notion에서 정한 제목");
+            await engine.RunOnceAsync(true);
+            n.Text = "바뀐 첫 줄\n" + n.Text; engine.MarkContentChanged(n); await engine.RunOnceAsync(false);
+            Check(n.Title == "Notion에서 정한 제목" && p.Props["이름"] == "Notion에서 정한 제목", "Notion에서 바꾼 제목 유지");
+
+            var bare = fake.AddPageExternally(info.DataSourceId, "제목만 있음");
+            await engine.RunOnceAsync(true);
+            var em = store.FindByPage(bare.Id)!;
+            em.Folder = "보관"; engine.MarkMetaChanged(em); await engine.RunOnceAsync(false);
+            Check(em.Title == "제목만 있음" && bare.Props["이름"] == "제목만 있음", "본문 없는 페이지의 제목 유지");
 
             Console.WriteLine("[저장/불러오기]");
             store.Save();

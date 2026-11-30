@@ -173,7 +173,14 @@ namespace NotionSticky.Core
         {
             var type = block["type"]?.GetValue<string>() ?? "";
             if (!TextBlockTypes.Contains(type)) return null;
-            return new RemoteBlock { Id = Id(block), Type = type, Text = PlainText(block[type]?["rich_text"]) };
+            return new RemoteBlock
+            {
+                Id = Id(block),
+                Type = type,
+                Text = PlainText(block[type]?["rich_text"]),
+                Data = block[type]?.ToJsonString(),
+                HasChildren = block["has_children"]?.GetValue<bool>() ?? false,
+            };
         }
 
         // ---------- API ----------
@@ -267,10 +274,11 @@ namespace NotionSticky.Core
             return list;
         }
 
-        public Task<JsonNode> UpdateTextBlockAsync(string blockId, string type, string text) =>
+        /// <summary>글자만 바꾼다. 보내지 않은 값(체크 표시, 블록 색 등)은 Notion에 그대로 남는다.</summary>
+        public Task<JsonNode> UpdateTextBlockAsync(string blockId, string type, JsonArray richText) =>
             SendAsync(HttpMethod.Patch, $"blocks/{blockId}", new JsonObject
             {
-                [type] = new JsonObject { ["rich_text"] = RichText(text) },
+                [type] = new JsonObject { ["rich_text"] = richText },
             });
 
         public Task<JsonNode> DeleteBlockAsync(string blockId) => SendAsync(HttpMethod.Delete, $"blocks/{blockId}");

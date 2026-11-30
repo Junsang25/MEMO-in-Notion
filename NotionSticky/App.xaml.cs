@@ -206,7 +206,7 @@ namespace NotionSticky
         public void OnNoteClosedByUser(Note note)
         {
             note.IsOpen = false;
-            if (note.Text.Trim().Length == 0 && note.PageId == null)
+            if (note.Text.Trim().Length == 0 && note.PageId == null && note.FixedTitle == null)
                 Store.Data.Notes.Remove(note); // 아무것도 안 쓴 메모는 남기지 않는다
             SaveSoon();
         }

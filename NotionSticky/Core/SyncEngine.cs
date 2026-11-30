@@ -91,7 +91,7 @@ namespace NotionSticky.Core
                 n.PageId = null;
                 n.Remote = new RemoteState();
                 n.SyncError = null;
-                n.DirtyContent = n.Text.Length > 0 || n.Folder.Length > 0;
+                n.DirtyContent = n.Text.Length > 0 || n.Folder.Length > 0 || n.FixedTitle != null;
                 n.DirtyMeta = false;
             }
             _lastPull = DateTime.MinValue;
@@ -184,11 +184,10 @@ namespace NotionSticky.Core
             }
         }
 
-        private JsonObject BuildProps(Note n)
+        private JsonObject BuildProps(Note n, bool includeTitle)
         {
-            return new JsonObject
+            var props = new JsonObject
             {
-                [Settings.TitleProperty] = new JsonObject { ["title"] = NotionClient.RichText(n.Title) },
                 [NotionSchema.ColorName] = new JsonObject
                 {
                     ["select"] = new JsonObject { ["name"] = NoteColors.IsValid(n.Color) ? n.Color : NoteColors.Default },
@@ -198,6 +197,9 @@ namespace NotionSticky.Core
                     ["select"] = string.IsNullOrWhiteSpace(n.Folder) ? null : new JsonObject { ["name"] = CleanSelect(n.Folder) },
                 },
             };
+            if (includeTitle)
+                props[Settings.TitleProperty] = new JsonObject { ["title"] = NotionClient.RichText(n.Title) };
+            return props;
         }
 
         /// <summary>Notion 선택 값은 쉼표를 못 쓰고 100자까지다.</summary>
@@ -230,12 +232,17 @@ namespace NotionSticky.Core
 
             if (note.PageId == null)
             {
-                if (text.Length == 0 && folder.Length == 0) { note.DirtyContent = note.DirtyMeta = false; return; }
+                if (text.Length == 0 && folder.Length == 0 && note.FixedTitle == null)
+                {
+                    note.DirtyContent = note.DirtyMeta = false;
+                    return;
+                }
                 var lines = NoteText.SplitLines(text);
                 var first = new JsonArray();
                 foreach (var l in lines.Take(100)) first.Add(NotionClient.Paragraph(l));
                 JsonNode page;
-                try { page = await client.CreatePageAsync(ds, BuildProps(note), first); }
+                var title = note.Title;
+                try { page = await client.CreatePageAsync(ds, BuildProps(note, includeTitle: true), first); }
                 catch (NotionException ex) when (ex.Status == 400)
                 {
                     note.SyncError = ex.Message;
@@ -262,6 +269,7 @@ namespace NotionSticky.Core
                     Blocks = await client.ListTextBlocksAsync(note.PageId),
                     SyncedText = text,
                     LastEdited = lastEdited,
+                    Title = title,
                 };
             }
             else
@@ -274,9 +282,20 @@ namespace NotionSticky.Core
                         if (note.DirtyContent && text != note.Remote.SyncedText)
                         {
                             await DiffPushAsync(client, note, text);
+                            // 하위 내용이 있어 지우지 않고 빈 줄로 남긴 블록이 있으면 앱에도 빈 줄을 보여 준다.
+                            var actual = NoteText.JoinLines(note.Remote.Blocks.Select(b => b.Text));
+                            if (actual != NoteText.Normalize(text) && note.Text == text)
+                            {
+                                note.Text = text = actual;
+                                NoteUpdatedRemotely?.Invoke(note);
+                            }
                         }
                         note.Remote.SyncedText = text;
-                        var page = await client.UpdatePageAsync(note.PageId, BuildProps(note));
+                        // 제목은 앱이 정하는 메모이고, 첫 줄이 바뀐 경우에만 보낸다.
+                        var newTitle = note.Title;
+                        bool sendTitle = note.FixedTitle == null && newTitle != note.Remote.Title;
+                        var page = await client.UpdatePageAsync(note.PageId, BuildProps(note, sendTitle));
+                        if (sendTitle) note.Remote.Title = newTitle;
                         note.Remote.LastEdited = page["last_edited_time"]?.GetValue<string>();
                         break;
                     }
@@ -315,70 +334,121 @@ namespace NotionSticky.Core
             if (note.DirtyContent || note.DirtyMeta) SchedulePush(PushDelay);
         }
 
-        /// <summary>바뀐 줄만 Notion에 반영한다. 앞뒤로 같은 줄은 그대로 두고 가운데만 고친다.</summary>
+        /// <summary>
+        /// 바뀐 줄만 Notion에 반영한다. 그대로인 줄의 블록은 건드리지 않고,
+        /// 그 사이의 바뀐 부분만 고치기/지우기/추가하기를 한다.
+        /// </summary>
         private static async Task DiffPushAsync(NotionClient client, Note note, string text)
         {
             var pageId = note.PageId!;
-            var oldBlocks = note.Remote.Blocks;
-            var newLines = NoteText.SplitLines(text);
+            var old = note.Remote.Blocks;
+            var lines = GroupLines(old, NoteText.SplitLines(text));
+            var anchors = CommonLines(old, lines);
 
-            int pre = 0;
-            while (pre < oldBlocks.Count && pre < newLines.Count && oldBlocks[pre].Text == newLines[pre]) pre++;
-            int suf = 0;
-            while (suf < oldBlocks.Count - pre && suf < newLines.Count - pre &&
-                   oldBlocks[oldBlocks.Count - 1 - suf].Text == newLines[newLines.Count - 1 - suf]) suf++;
+            // Notion은 "맨 앞에 넣기"를 못 한다. 맨 앞에 줄을 넣어야 하면 첫 블록 하나만 다시 쓴다.
+            if (anchors.Count > 0 && anchors[0].Old == 0 && anchors[0].New > 0) anchors.RemoveAt(0);
+            anchors.Add((old.Count, lines.Count));
 
-            int oldMid = oldBlocks.Count - pre - suf;
-            int newMid = newLines.Count - pre - suf;
-
-            // Notion은 "맨 앞에 넣기"를 못 하므로, 맨 앞에 줄을 넣어야 하면 전체를 앞에서부터 다시 쓴다.
-            if (pre == 0 && newMid > oldMid && oldBlocks.Count > 0 && Math.Min(oldMid, newMid) == 0)
+            var result = new List<RemoteBlock>();
+            var displaced = new List<RemoteBlock>(); // 고치거나 지운 블록의 원래 모습
+            int o = 0, n = 0;
+            foreach (var (nextOld, nextNew) in anchors)
             {
-                pre = 0; suf = 0;
-                oldMid = oldBlocks.Count;
-                newMid = newLines.Count;
-            }
-
-            var result = new List<RemoteBlock>(oldBlocks.Take(pre));
-            int common = Math.Min(oldMid, newMid);
-
-            for (int k = 0; k < common; k++)
-            {
-                var b = oldBlocks[pre + k];
-                var line = newLines[pre + k];
-                if (b.Text != line) await client.UpdateTextBlockAsync(b.Id, b.Type, line);
-                result.Add(new RemoteBlock { Id = b.Id, Type = b.Type, Text = line });
-            }
-            for (int k = common; k < oldMid; k++)
-            {
-                await client.DeleteBlockAsync(oldBlocks[pre + k].Id);
-            }
-            if (newMid > common)
-            {
-                string? after = result.Count > 0 ? result[^1].Id : null;
-                var toAdd = newLines.Skip(pre + common).Take(newMid - common).ToList();
+                int oldGap = nextOld - o, newGap = nextNew - n;
+                int common = Math.Min(oldGap, newGap);
+                for (int k = 0; k < common; k++)
+                {
+                    var b = old[o + k];
+                    var line = lines[n + k];
+                    if (b.Text == line) { result.Add(b); continue; }
+                    displaced.Add(b);
+                    var updated = await client.UpdateTextBlockAsync(b.Id, b.Type, RichTextMerge.Merge(b, line));
+                    result.Add(NotionClient.ToRemoteBlock(updated)
+                               ?? new RemoteBlock { Id = b.Id, Type = b.Type, Text = line });
+                }
+                for (int k = common; k < oldGap; k++)
+                {
+                    var b = old[o + k];
+                    displaced.Add(b);
+                    if (!b.HasChildren) { await client.DeleteBlockAsync(b.Id); continue; }
+                    // 하위 내용(토글 안의 글, 들여쓴 목록 등)은 앱에 안 보이므로 지우지 않고 글자만 비운다.
+                    var emptied = await client.UpdateTextBlockAsync(b.Id, b.Type, new JsonArray());
+                    result.Add(NotionClient.ToRemoteBlock(emptied)
+                               ?? new RemoteBlock { Id = b.Id, Type = b.Type, HasChildren = true });
+                }
+                var toAdd = lines.Skip(n + common).Take(newGap - common).ToList();
                 for (int i = 0; i < toAdd.Count; i += 100)
                 {
                     var chunk = new JsonArray();
                     var part = toAdd.Skip(i).Take(100).ToList();
-                    foreach (var l in part) chunk.Add(NotionClient.Paragraph(l));
+                    foreach (var l in part)
+                    {
+                        // 자리를 옮긴 줄이면 원래 종류와 서식으로 만든다.
+                        var source = l.Length > 0 ? displaced.FirstOrDefault(d => d.Text == l) : null;
+                        chunk.Add((JsonNode)(source != null ? RichTextMerge.CloneBlock(source) : NotionClient.Paragraph(l)));
+                    }
+                    string? after = result.Count > 0 ? result[^1].Id : null;
                     var created = await client.AppendChildrenAsync(pageId, chunk, after);
                     for (int c = 0; c < created.Count && c < part.Count; c++)
                     {
-                        result.Add(new RemoteBlock
-                        {
-                            Id = NotionClient.Id(created[c]),
-                            Type = created[c]["type"]?.GetValue<string>() ?? "paragraph",
-                            Text = part[c],
-                        });
+                        result.Add(NotionClient.ToRemoteBlock(created[c])
+                                   ?? new RemoteBlock { Id = NotionClient.Id(created[c]), Text = part[c] });
                     }
                     if (created.Count < part.Count)
                         throw new NotionException(409, "append_mismatch", "블록 추가 결과가 예상과 다름");
-                    after = result[^1].Id;
                 }
+                if (nextOld < old.Count) result.Add(old[nextOld]);
+                o = nextOld + 1;
+                n = nextNew + 1;
             }
-            result.AddRange(oldBlocks.Skip(oldBlocks.Count - suf));
             note.Remote.Blocks = result;
+        }
+
+        /// <summary>
+        /// Notion 블록 하나에 줄이 여러 개(Shift+Enter)인 경우, 앱의 해당 줄들을 다시 하나로 묶는다.
+        /// 그중 한 줄만 고친 경우도 같은 블록으로 본다.
+        /// </summary>
+        private static List<string> GroupLines(List<RemoteBlock> old, List<string> lines)
+        {
+            var result = new List<string>(lines);
+            int from = 0;
+            foreach (var block in old)
+            {
+                if (!block.Text.Contains('\n')) continue;
+                var parts = NoteText.SplitLines(block.Text);
+                int best = -1, bestScore = Math.Max(0, parts.Count - 2);
+                for (int i = from; i + parts.Count <= result.Count; i++)
+                {
+                    int score = parts.Where((part, k) => result[i + k] == part).Count();
+                    if (score > bestScore) { best = i; bestScore = score; }
+                }
+                if (best < 0) continue;
+                var joined = NoteText.JoinLines(result.GetRange(best, parts.Count));
+                result.RemoveRange(best, parts.Count);
+                result.Insert(best, joined);
+                from = best + 1;
+            }
+            return result;
+        }
+
+        /// <summary>양쪽에 순서대로 똑같이 있는 줄(최장 공통 부분)의 위치 쌍.</summary>
+        private static List<(int Old, int New)> CommonLines(List<RemoteBlock> old, List<string> lines)
+        {
+            var len = new int[old.Count + 1, lines.Count + 1];
+            for (int i = old.Count - 1; i >= 0; i--)
+                for (int j = lines.Count - 1; j >= 0; j--)
+                    len[i, j] = old[i].Text == lines[j]
+                        ? len[i + 1, j + 1] + 1
+                        : Math.Max(len[i + 1, j], len[i, j + 1]);
+
+            var pairs = new List<(int Old, int New)>();
+            for (int i = 0, j = 0; i < old.Count && j < lines.Count;)
+            {
+                if (old[i].Text == lines[j] && len[i, j] == len[i + 1, j + 1] + 1) pairs.Add((i++, j++));
+                else if (len[i + 1, j] >= len[i, j + 1]) i++;
+                else j++;
+            }
+            return pairs;
         }
 
         // ---------- 가져오기 ----------
@@ -422,6 +492,7 @@ namespace NotionSticky.Core
                 var edited = page["last_edited_time"]?.GetValue<string>();
                 var remoteFolder = NotionClient.GetSelectName(page, NotionSchema.FolderName) ?? "";
                 var remoteColor = NotionClient.GetSelectName(page, NotionSchema.ColorName);
+                var remoteTitle = NotionClient.GetPageTitle(page);
 
                 var note = _store.FindByPage(pageId);
                 if (note == null)
@@ -435,7 +506,8 @@ namespace NotionSticky.Core
                         Folder = remoteFolder,
                         Color = NoteColors.IsValid(remoteColor) ? remoteColor! : NoteColors.Default,
                         IsOpen = false,
-                        Remote = new RemoteState { Blocks = blocks, SyncedText = t, LastEdited = edited },
+                        FixedTitle = remoteTitle.Length > 0 ? remoteTitle : null, // Notion에 있던 제목은 지킨다
+                        Remote = new RemoteState { Blocks = blocks, SyncedText = t, LastEdited = edited, Title = remoteTitle },
                     };
                     if (DateTime.TryParse(page["created_time"]?.GetValue<string>(), out var ct)) note.CreatedAt = ct.ToUniversalTime();
                     note.UpdatedAt = Now();
@@ -446,6 +518,13 @@ namespace NotionSticky.Core
                 if (note.PendingDelete) continue;
 
                 bool changed = false;
+                // Notion에서 제목을 바꿨으면 그 제목을 쓴다.
+                if (remoteTitle != (note.Remote.Title ?? NoteText.TitleOf(note.Remote.SyncedText)))
+                {
+                    note.FixedTitle = remoteTitle.Length > 0 ? remoteTitle : null;
+                    changed = true;
+                }
+                note.Remote.Title = remoteTitle;
                 if (!note.DirtyMeta)
                 {
                     if (note.Folder != remoteFolder) { note.Folder = remoteFolder; changed = true; }
@@ -489,7 +568,7 @@ namespace NotionSticky.Core
                 {
                     note.PageId = null;
                     note.Remote = new RemoteState();
-                    note.DirtyContent = note.Text.Length > 0;
+                    note.DirtyContent = note.Text.Length > 0 || note.FixedTitle != null;
                     if (note.DirtyContent) SchedulePush(TimeSpan.Zero);
                 }
                 else if (NotionClient.IsTrashed(page) || !InThisDataSource(page))

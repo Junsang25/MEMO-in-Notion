@@ -216,7 +216,7 @@ namespace NotionSticky
             S.DatabaseUrl = info.Url;
             S.TitleProperty = info.TitleProperty;
             // 연결 전에 쓴 메모도 올라가도록
-            foreach (var n in A.Store.Data.Notes.Where(n => n.PageId == null && n.Text.Length > 0)) n.DirtyContent = true;
+            foreach (var n in A.Store.Data.Notes.Where(n => n.PageId == null && (n.Text.Length > 0 || n.FixedTitle != null))) n.DirtyContent = true;
             A.SaveNow();
             A.ConnectFromSettings();
             TokenBox.Clear();

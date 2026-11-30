@@ -14,7 +14,7 @@ namespace CoreTests
     /// <summary>테스트용 가짜 Notion API. 실제 API와 같은 모양의 JSON을 돌려준다 (사용하는 부분만).</summary>
     public class FakeNotion : IDisposable
     {
-        public class Block { public string Id = ""; public string ParentId = ""; public string Type = "paragraph"; public string Text = ""; }
+        public class Block { public string Id = ""; public string ParentId = ""; public string Type = "paragraph"; public string Text = ""; public JsonObject? Data; public bool HasChildren; }
         public class Page
         {
             public string Id = ""; public string DsId = ""; public bool Trash;
@@ -66,7 +66,7 @@ namespace CoreTests
                 return p;
             }
         }
-        public void EditLine(Page p, int index, string text) { lock (_lock) { p.Children[index].Text = text; p.Edited = Rounded(); } }
+        public void EditLine(Page p, int index, string text) { lock (_lock) { p.Children[index].Text = text; p.Children[index].Data = null; p.Edited = Rounded(); } }
         public void SetProp(Page p, string name, string? value) { lock (_lock) { p.Props[name] = value; p.Edited = Rounded(); } }
         public void TrashPage(Page p) { lock (_lock) { p.Trash = true; p.Edited = Rounded(); } }
         public string TextOf(Page p) { lock (_lock) return string.Join("\n", p.Children.Select(c => c.Text)); }
@@ -130,9 +130,20 @@ namespace CoreTests
 
         private static JsonObject BlockJson(Block b) => new()
         {
-            ["object"] = "block", ["id"] = b.Id, ["type"] = b.Type, ["has_children"] = false,
-            [b.Type] = new JsonObject { ["rich_text"] = Rich(b.Text) },
+            ["object"] = "block", ["id"] = b.Id, ["type"] = b.Type, ["has_children"] = b.HasChildren,
+            [b.Type] = b.Data?.DeepClone() ?? new JsonObject { ["rich_text"] = Rich(b.Text) },
         };
+
+        /// <summary>받은 블록 내용을 저장한다. 실제 API처럼 rich_text 에 plain_text 를 붙이고, 안 보낸 값은 남긴다.</summary>
+        private static void SetData(Block b, JsonNode input)
+        {
+            b.Text = PlainOfInput(input["rich_text"]);
+            var data = b.Data ?? new JsonObject();
+            foreach (var kv in input.AsObject()) data[kv.Key] = kv.Value?.DeepClone();
+            foreach (var x in data["rich_text"]!.AsArray())
+                x!["plain_text"] = x["text"]?["content"]?.GetValue<string>() ?? "";
+            b.Data = data;
+        }
 
         private JsonObject DsJson(DataSource d)
         {
@@ -255,7 +266,7 @@ namespace CoreTests
                 ApplyProps(p, body["properties"] as JsonObject);
                 var ch = body["children"] as JsonArray ?? new JsonArray();
                 if (ch.Count > 100) throw new Bad("children length should be ≤ 100");
-                foreach (var c in ch) AddBlock(p, PlainOfInput(c!["paragraph"]!["rich_text"]), p.Children.Count);
+                foreach (var c in ch) SetData(AddBlock(p, "", p.Children.Count), c!["paragraph"]!);
                 return PageJson(p);
             }
 
@@ -300,7 +311,13 @@ namespace CoreTests
                         index++;
                     }
                     var res = new JsonArray();
-                    foreach (var c in ch) { var b = AddBlock(p, PlainOfInput(c!["paragraph"]!["rich_text"]), index++); res.Add(BlockJson(b)); }
+                    foreach (var c in ch)
+                    {
+                        var type = c!["type"]!.GetValue<string>();
+                        var b = AddBlock(p, "", index++, type);
+                        SetData(b, c[type]!);
+                        res.Add((JsonNode)BlockJson(b));
+                    }
                     p.Edited = Rounded();
                     return new JsonObject { ["results"] = res };
                 }
@@ -315,7 +332,7 @@ namespace CoreTests
                 if (method == "PATCH")
                 {
                     if (body![b.Type] == null) throw new Bad("block type mismatch");
-                    b.Text = PlainOfInput(body[b.Type]!["rich_text"]);
+                    SetData(b, body[b.Type]!);
                     p.Edited = Rounded();
                     return BlockJson(b);
                 }

@@ -31,6 +31,7 @@ namespace NotionSticky.Core
             {
                 var json = File.ReadAllText(FilePath);
                 Data = JsonSerializer.Deserialize<AppData>(json, Options) ?? new AppData();
+                if (Data.Version < 2) UpgradeToVersion2();
             }
             catch (Exception)
             {
@@ -38,6 +39,22 @@ namespace NotionSticky.Core
                 try { File.Copy(FilePath, FilePath + ".broken-" + DateTime.Now.ToString("yyyyMMddHHmmss")); } catch { }
                 Data = new AppData();
             }
+        }
+
+        /// <summary>제목칸과 폴더 목록이 없던 버전의 데이터를 옮긴다. Notion에 있던 제목은 그대로 둔다.</summary>
+        private void UpgradeToVersion2()
+        {
+            foreach (var n in Data.Notes.Concat(Data.Trash))
+            {
+                var title = n.FixedTitle ?? (n.PageId == null
+                    ? ""
+                    : n.Remote.Title ?? NoteText.TitleOf(n.Remote.SyncedText ?? n.Text));
+                n.Title = title == NoteText.EmptyTitle ? "" : title;
+                n.FixedTitle = null;
+                n.Remote.Title = null;
+            }
+            Data.Folders = Data.Notes.Select(n => n.Folder).Where(f => f.Length > 0).Distinct().ToList();
+            Data.Version = 2;
         }
 
         public void Save()

@@ -11,8 +11,13 @@ namespace NotionSticky
 {
     public partial class ListWindow : Window
     {
-        private const string AllFolders = "모든 폴더";
-        private const string NoFolder = "폴더 없음";
+        /// <summary>왼쪽 목록의 한 줄. Folder 가 null 이면 전체, "" 이면 폴더 없음.</summary>
+        public class FolderItem
+        {
+            public string? Folder { get; init; }
+            public string Label { get; init; } = "";
+            public int Count { get; init; }
+        }
 
         public class NoteItem
         {
@@ -20,12 +25,17 @@ namespace NotionSticky
             public Brush Body { get; init; } = Brushes.White;
             public Brush Header { get; init; } = Brushes.White;
             public Brush Fore { get; init; } = Brushes.Black;
+            public string Heading { get; init; } = "";
             public string Preview { get; init; } = "";
+            public Visibility HeadingVisibility => Heading.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            public Visibility PreviewVisibility => Preview.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             public string Info { get; init; } = "";
             public string When { get; init; } = "";
         }
 
         private bool _refreshing;
+        private Point _dragStart;
+        private NoteItem? _dragItem;
         private static App A => App.Instance;
 
         public ListWindow()
@@ -45,21 +55,27 @@ namespace NotionSticky
             try
             {
                 // 폴더 목록
-                var selectedFolder = FolderBox.SelectedItem as string ?? AllFolders;
-                var folders = new List<string> { AllFolders, NoFolder };
-                folders.AddRange(A.Folders());
-                FolderBox.ItemsSource = folders;
-                FolderBox.SelectedItem = folders.Contains(selectedFolder) ? selectedFolder : AllFolders;
+                var folder = SelectedFolder;
+                var notes = A.Store.Data.Notes.Where(n => !n.PendingDelete).ToList();
+                var folders = new List<FolderItem>
+                {
+                    new() { Folder = null, Label = "전체", Count = notes.Count },
+                    new() { Folder = "", Label = "폴더 없음", Count = notes.Count(n => n.Folder.Length == 0) },
+                };
+                folders.AddRange(A.Folders().Select(f =>
+                    new FolderItem { Folder = f, Label = "📁 " + f, Count = notes.Count(n => n.Folder == f) }));
+                FolderList.ItemsSource = folders;
+                var current = folders.FirstOrDefault(f => f.Folder == folder) ?? folders[0];
+                FolderList.SelectedItem = current;
+                folder = current.Folder;
 
                 // 메모 목록
                 var selectedId = (NotesList.SelectedItem as NoteItem)?.Note.Id;
                 var q = SearchBox.Text.Trim();
                 SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                var folder = FolderBox.SelectedItem as string ?? AllFolders;
 
-                var items = A.Store.Data.Notes
-                    .Where(n => !n.PendingDelete)
-                    .Where(n => folder == AllFolders || (folder == NoFolder ? n.Folder.Length == 0 : n.Folder == folder))
+                var items = notes
+                    .Where(n => folder == null || n.Folder == folder)
                     .Where(n => q.Length == 0 || n.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase)
                                               || n.Folder.Contains(q, StringComparison.CurrentCultureIgnoreCase)
                                               || n.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase))
@@ -74,14 +90,14 @@ namespace NotionSticky
 
         private static NoteItem ToItem(Note n)
         {
-            var preview = n.Text.Trim().Length == 0 ? "(빈 메모)" : n.Text.Trim();
-            if (n.FixedTitle != null)
-                preview = n.Text.Trim().Length == 0 ? n.FixedTitle : n.FixedTitle + "\n" + n.Text.Trim();
+            var heading = n.Title.Trim();
+            var preview = n.Text.Trim();
+            if (heading.Length == 0 && preview.Length == 0) preview = NoteText.EmptyTitle;
             if (preview.Length > 300) preview = preview.Substring(0, 300);
             var info = new List<string>();
             if (n.Folder.Length > 0) info.Add("📁 " + n.Folder);
             if (n.SyncError != null) info.Add("⚠ 동기화 실패");
-            else if (n.PageId == null || n.DirtyContent || n.DirtyMeta) info.Add("보내는 중");
+            else if (n.PageId == null || n.DirtyContent || n.DirtyMeta || n.DirtyTitle) info.Add("보내는 중");
             if (!n.IsOpen) info.Add("닫힘");
             var local = n.UpdatedAt.ToLocalTime();
             var when = local.Date == DateTime.Today ? local.ToString("HH:mm") : local.ToString("M월 d일");
@@ -91,6 +107,7 @@ namespace NotionSticky
                 Body = NotePalette.Body(n.Color),
                 Header = NotePalette.Header(n.Color),
                 Fore = NotePalette.Fore(n.Color),
+                Heading = heading,
                 Preview = preview,
                 Info = string.Join(" · ", info),
                 When = when,
@@ -107,13 +124,110 @@ namespace NotionSticky
 
         private void New_Click(object sender, RoutedEventArgs e)
         {
-            var folder = FolderBox.SelectedItem as string;
+            var folder = SelectedFolder;
             var note = A.NewNote(null);
-            if (folder != null && folder != AllFolders && folder != NoFolder)
+            if (!string.IsNullOrEmpty(folder)) A.SetFolder(note, folder);
+        }
+
+        // ---------- 폴더 ----------
+
+        private string? SelectedFolder => (FolderList.SelectedItem as FolderItem)?.Folder;
+
+        private void SelectFolder(string folder)
+        {
+            FolderList.SelectedItem = FolderList.Items.OfType<FolderItem>().FirstOrDefault(f => f.Folder == folder);
+        }
+
+        private void NewFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var created = A.AskNewFolder(this);
+            if (created == null) return;
+            Refresh();
+            SelectFolder(created);
+        }
+
+        private void Folder_MenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            // "전체"와 "폴더 없음"은 바꾸거나 지울 수 없다.
+            if (string.IsNullOrEmpty(SelectedFolder)) e.Handled = true;
+        }
+
+        private void RenameFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedFolder is not { Length: > 0 } folder) return;
+            var renamed = A.AskRenameFolder(this, folder);
+            if (renamed == null) return;
+            Refresh();
+            SelectFolder(renamed);
+        }
+
+        private void DeleteFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedFolder is { Length: > 0 } folder && A.AskDeleteFolder(this, folder)) Refresh();
+        }
+
+        // ---------- 메모를 폴더로 끌어다 놓기 ----------
+
+        private NoteItem? NoteAt(object source) =>
+            source is DependencyObject d &&
+            ItemsControl.ContainerFromElement(NotesList, d) is ListBoxItem item ? item.DataContext as NoteItem : null;
+
+        private void Notes_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _dragStart = e.GetPosition(null);
+            _dragItem = NoteAt(e.OriginalSource);
+        }
+
+        private void Notes_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_dragItem == null || e.LeftButton != MouseButtonState.Pressed) return;
+            var moved = e.GetPosition(null) - _dragStart;
+            if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            var id = _dragItem.Note.Id;
+            _dragItem = null;
+            DragDrop.DoDragDrop(NotesList, new DataObject("NotionStickyNote", id), DragDropEffects.Move);
+        }
+
+        private FolderItem? FolderAt(object source) =>
+            source is DependencyObject d &&
+            ItemsControl.ContainerFromElement(FolderList, d) is ListBoxItem item ? item.DataContext as FolderItem : null;
+
+        private void Folder_DragOver(object sender, DragEventArgs e)
+        {
+            bool ok = e.Data.GetDataPresent("NotionStickyNote") && FolderAt(e.OriginalSource)?.Folder != null;
+            e.Effects = ok ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Folder_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            if (e.Data.GetData("NotionStickyNote") is not string id) return;
+            var folder = FolderAt(e.OriginalSource)?.Folder;
+            var note = A.Store.Find(id);
+            if (folder == null || note == null) return;
+            A.SetFolder(note, folder);
+            Refresh();
+        }
+
+        private void NoteMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            MoveMenu.Items.Clear();
+            if (Selected is not Note note) return;
+            var names = A.Folders();
+            names.Insert(0, "");
+            foreach (var name in names)
             {
-                note.Folder = folder;
-                A.OnNoteMetaEdited(note);
-                foreach (var w in A.OpenWindows) if (w.Note == note) w.ApplyFromModel();
+                var item = new MenuItem
+                {
+                    Header = new TextBlock { Text = name.Length > 0 ? name : "폴더 없음" },
+                    IsCheckable = true,
+                    IsChecked = note.Folder == name,
+                };
+                var captured = name;
+                item.Click += (s, a) => { A.SetFolder(note, captured); Refresh(); };
+                MoveMenu.Items.Add(item);
             }
         }
 

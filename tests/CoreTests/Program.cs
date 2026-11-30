@@ -58,7 +58,7 @@ namespace CoreTests
             Check(n.PageId != null, "새 메모가 Notion 페이지로 만들어짐");
             var p = fake.PageOf(n.PageId!);
             Check(fake.TextOf(p) == "Hello\nWorld", "본문이 같음");
-            Check(p.Props["이름"] == "Hello" && p.Props["색상"] == "노랑" && p.Props["폴더"] == null, "이름/색상/폴더 속성");
+            Check(p.Props["이름"] == "" && p.Props["색상"] == "노랑" && p.Props["폴더"] == null, "제목 없이 올라감, 색상/폴더 속성");
             Check(!n.DirtyContent, "보낸 뒤 dirty 해제");
 
             int before = fake.Requests;
@@ -72,7 +72,13 @@ namespace CoreTests
             engine.MarkContentChanged(n);
             await engine.RunOnceAsync(false);
             Check(fake.TextOf(p) == "Top\nHello\nThere\nWorld", "맨 앞 줄 추가");
-            Check(p.Props["이름"] == "Top", "제목이 첫 줄로 바뀜");
+            Check(p.Props["이름"] == "", "첫 줄을 제목으로 넣지 않음");
+            n.Title = "내 제목"; engine.MarkTitleChanged(n);
+            await engine.RunOnceAsync(false);
+            Check(p.Props["이름"] == "내 제목" && !n.DirtyTitle, "앱 제목 → Notion 제목");
+            n.Title = ""; engine.MarkTitleChanged(n);
+            await engine.RunOnceAsync(false);
+            Check(p.Props["이름"] == "", "제목 지우기");
 
             n.Text = "Top\nWorld";
             engine.MarkContentChanged(n);
@@ -109,7 +115,7 @@ namespace CoreTests
             clock = clock.AddMinutes(10);
             int reqBefore = fake.Requests;
             await engine.RunOnceAsync(true);
-            Check(fake.Requests - reqBefore == 1, $"변경 없으면 가져오기는 요청 1개 = {fake.Requests - reqBefore}");
+            Check(fake.Requests - reqBefore == 2, $"변경 없으면 가져오기는 요청 2개 (폴더 목록 + 조회) = {fake.Requests - reqBefore}");
 
             clock = clock.AddMinutes(1);
             fake.EditLine(p, 1, "나중 수정");
@@ -234,6 +240,55 @@ namespace CoreTests
             var em = store.FindByPage(bare.Id)!;
             em.Folder = "보관"; engine.MarkMetaChanged(em); await engine.RunOnceAsync(false);
             Check(em.Title == "제목만 있음" && bare.Props["이름"] == "제목만 있음", "본문 없는 페이지의 제목 유지");
+
+            Console.WriteLine("[폴더]");
+            var ds = info.DataSourceId;
+            clock = clock.AddMinutes(3);
+            await engine.RunOnceAsync(true);
+            Check(engine.AddFolder("새폴더") == null && engine.Folders().Contains("새폴더"), "빈 폴더 만들기");
+            Check(engine.AddFolder("새폴더") != null && engine.AddFolder("  ") != null, "같은 이름·빈 이름은 거절");
+            await engine.RunOnceAsync(false);
+            Check(fake.OptionsOf(ds, "폴더").Contains("새폴더") && store.Data.NewFolders.Count == 0, "빈 폴더가 Notion에 생김");
+            await engine.RunOnceAsync(true);
+            Check(engine.Folders().Contains("새폴더"), "가져온 뒤에도 빈 폴더 유지");
+
+            em.Folder = "새폴더"; engine.MarkMetaChanged(em); await engine.RunOnceAsync(false);
+            Check(bare.Props["폴더"] == "새폴더", "메모를 폴더에 넣기");
+
+            Check(engine.RenameFolder("새폴더", "바꾼폴더") == null && em.Folder == "바꾼폴더", "폴더 이름 바꾸기");
+            var late = fake.AddPageExternally(ds, "나중 페이지", "x");
+            fake.SetProp(late, "폴더", "새폴더");
+            await engine.RunOnceAsync(false);
+            var options = fake.OptionsOf(ds, "폴더");
+            Check(bare.Props["폴더"] == "바꾼폴더" && options.Contains("바꾼폴더") && !options.Contains("새폴더"), "Notion에서도 이름이 바뀜");
+            Check(late.Props["폴더"] == "바꾼폴더", "그 사이 Notion에서 넣은 페이지도 옮겨짐");
+            Check(!engine.Folders().Contains("새폴더") && store.Data.RemovedFolders.Count == 0, "예전 폴더가 남지 않음");
+
+            fake.RenameOption(ds, "폴더", "바꾼폴더", "노션폴더");
+            await engine.RunOnceAsync(true);
+            Check(em.Folder == "노션폴더" && engine.Folders().Contains("노션폴더") && !engine.Folders().Contains("바꾼폴더"), "Notion에서 바꾼 폴더 이름 반영");
+
+            engine.DeleteFolder("노션폴더");
+            await engine.RunOnceAsync(false);
+            Check(bare.Props["폴더"] == null && !bare.Trash && em.Folder == "" && !fake.OptionsOf(ds, "폴더").Contains("노션폴더"), "폴더 삭제 → 메모는 남고 폴더 없음");
+
+            var blank = new Note { Folder = "연구" };
+            store.Add(blank); engine.MarkMetaChanged(blank); await engine.RunOnceAsync(false);
+            Check(blank.PageId == null, "제목·본문 없는 메모는 Notion에 안 만듦");
+            store.Data.Notes.Remove(blank);
+
+            Console.WriteLine("[예전 데이터 옮기기]");
+            var oldPath = Path.Combine(dir, "old.json");
+            File.WriteAllText(oldPath, """
+                {"Version":1,"Notes":[
+                  {"Id":"a","PageId":"x","Text":"첫 줄\n둘째","Folder":"집","Remote":{"SyncedText":"첫 줄\n둘째","Title":"첫 줄"}},
+                  {"Id":"b","PageId":"y","Text":"본문","FixedTitle":"원래 제목"},
+                  {"Id":"c","PageId":"z","Text":"","Remote":{"SyncedText":""}},
+                  {"Id":"d","Text":"안 보낸 메모"}]}
+                """);
+            var up = new NoteStore(oldPath);
+            Check(up.Find("a")!.Title == "첫 줄" && up.Find("b")!.Title == "원래 제목", "Notion에 있던 제목은 그대로");
+            Check(up.Find("c")!.Title == "" && up.Find("d")!.Title == "" && up.Data.Folders.SequenceEqual(new[] { "집" }) && up.Data.Version == 2, "빈 제목·폴더 목록");
 
             Console.WriteLine("[저장/불러오기]");
             store.Save();

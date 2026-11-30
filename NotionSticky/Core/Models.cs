@@ -33,7 +33,7 @@ namespace NotionSticky.Core
         public string? SyncedText { get; set; }
         /// <summary>Notion 페이지의 last_edited_time (분 단위로 잘려서 온다).</summary>
         public string? LastEdited { get; set; }
-        /// <summary>마지막으로 확인한 Notion 페이지 제목.</summary>
+        /// <summary>예전 버전의 data.json 을 옮길 때만 읽는다.</summary>
         public string? Title { get; set; }
     }
 
@@ -47,7 +47,9 @@ namespace NotionSticky.Core
         public string Color { get; set; } = NoteColors.Default;
         public string Folder { get; set; } = "";
 
-        /// <summary>Notion에서 정한 제목. 있으면 앱이 제목을 바꾸지 않는다. 없으면 첫 줄이 제목이 된다.</summary>
+        /// <summary>제목. Notion 페이지 제목과 같다. 비어 있을 수 있다.</summary>
+        public string Title { get; set; } = "";
+        /// <summary>예전 버전의 data.json 을 옮길 때만 읽는다.</summary>
         public string? FixedTitle { get; set; }
 
         // 창 위치/크기는 이 PC에만 저장한다.
@@ -64,11 +66,13 @@ namespace NotionSticky.Core
         // 동기화 상태
         public bool DirtyContent { get; set; }
         public bool DirtyMeta { get; set; }
+        public bool DirtyTitle { get; set; }
         public bool PendingDelete { get; set; }
         public string? SyncError { get; set; }
         public RemoteState Remote { get; set; } = new();
 
-        [JsonIgnore] public string Title => FixedTitle ?? NoteText.TitleOf(Text);
+        /// <summary>창 이름처럼 한 줄이 꼭 필요한 곳에 쓴다. 제목이 없으면 본문 첫 줄.</summary>
+        [JsonIgnore] public string DisplayTitle => Title.Trim().Length > 0 ? Title.Trim() : NoteText.TitleOf(Text);
     }
 
     public class AppSettings
@@ -85,11 +89,17 @@ namespace NotionSticky.Core
 
     public class AppData
     {
-        public int Version { get; set; } = 1;
+        public int Version { get; set; } = 2;
         public AppSettings Settings { get; set; } = new();
         public List<Note> Notes { get; set; } = new();
         /// <summary>지운 메모 보관함 (복구용, 최근 200개).</summary>
         public List<Note> Trash { get; set; } = new();
+        /// <summary>폴더 이름 목록 (빈 폴더 포함).</summary>
+        public List<string> Folders { get; set; } = new();
+        /// <summary>앱에서 만들었고 아직 Notion에 보내지 않은 폴더.</summary>
+        public List<string> NewFolders { get; set; } = new();
+        /// <summary>Notion에서 지워야 하는 폴더 → 그 폴더의 메모가 옮겨 갈 폴더 ("" 는 폴더 없음).</summary>
+        public Dictionary<string, string> RemovedFolders { get; set; } = new();
     }
 
     public static class NotionSchema
@@ -114,6 +124,8 @@ namespace NotionSticky.Core
 
         public static string JoinLines(IEnumerable<string> lines) => string.Join("\n", lines);
 
+        public const string EmptyTitle = "(빈 메모)";
+
         public static string TitleOf(string? text)
         {
             foreach (var line in SplitLines(text))
@@ -121,7 +133,7 @@ namespace NotionSticky.Core
                 var t = line.Trim();
                 if (t.Length > 0) return t.Length > 100 ? t.Substring(0, 100) : t;
             }
-            return "(빈 메모)";
+            return EmptyTitle;
         }
     }
 

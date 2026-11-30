@@ -180,7 +180,6 @@ namespace NotionSticky
                 note.Top = last.Top + 30;
             }
             Store.Add(note);
-            if (note.Folder.Length > 0) Sync.MarkMetaChanged(note);
             ShowNote(note);
             SaveSoon();
             return note;
@@ -206,7 +205,7 @@ namespace NotionSticky
         public void OnNoteClosedByUser(Note note)
         {
             note.IsOpen = false;
-            if (note.Text.Trim().Length == 0 && note.PageId == null && note.FixedTitle == null)
+            if (note.Text.Trim().Length == 0 && note.Title.Trim().Length == 0 && note.PageId == null)
                 Store.Data.Notes.Remove(note); // 아무것도 안 쓴 메모는 남기지 않는다
             SaveSoon();
         }
@@ -214,6 +213,12 @@ namespace NotionSticky
         public void OnNoteEdited(Note note)
         {
             Sync.MarkContentChanged(note);
+            SaveSoon();
+        }
+
+        public void OnNoteTitleEdited(Note note)
+        {
+            Sync.MarkTitleChanged(note);
             SaveSoon();
         }
 
@@ -235,9 +240,57 @@ namespace NotionSticky
             if (_windows.TryGetValue(note.Id, out var w)) w.CloseSilently();
         }
 
-        public List<string> Folders() =>
-            Store.Data.Notes.Where(n => !n.PendingDelete && n.Folder.Trim().Length > 0)
-                .Select(n => n.Folder.Trim()).Distinct().OrderBy(f => f).ToList();
+        // ---------- 폴더 ----------
+
+        public List<string> Folders() => Sync.Folders();
+
+        /// <summary>메모를 폴더에 넣는다. "" 는 폴더 없음.</summary>
+        public void SetFolder(Note note, string folder)
+        {
+            if (note.Folder == folder) return;
+            note.Folder = folder;
+            if (_windows.TryGetValue(note.Id, out var w)) w.ApplyFromModel();
+            OnNoteMetaEdited(note);
+        }
+
+        /// <summary>이름을 물어 새 폴더를 만든다. 만든 폴더 이름, 안 만들었으면 null.</summary>
+        public string? AskNewFolder(Window owner)
+        {
+            var name = InputDialog.Ask(owner, "새 폴더", "새 폴더 이름", "");
+            if (name == null) return null;
+            var error = Sync.AddFolder(name);
+            if (error != null) { MessageBox.Show(owner, error, "새 폴더"); return null; }
+            SaveSoon();
+            return Sync.Folders().FirstOrDefault(f => string.Equals(f, SyncEngine.CleanSelect(name), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>폴더 이름을 물어 바꾼다. 새 이름, 안 바꿨으면 null.</summary>
+        public string? AskRenameFolder(Window owner, string folder)
+        {
+            var name = InputDialog.Ask(owner, "폴더 이름 바꾸기", $"'{folder}' 폴더의 새 이름", folder);
+            if (name == null) return null;
+            var error = Sync.RenameFolder(folder, name);
+            if (error != null) { MessageBox.Show(owner, error, "폴더 이름 바꾸기"); return null; }
+            AfterFolderChange();
+            return SyncEngine.CleanSelect(name);
+        }
+
+        public bool AskDeleteFolder(Window owner, string folder)
+        {
+            var answer = MessageBox.Show(owner,
+                $"'{folder}' 폴더를 지울까요?\n안의 메모는 지워지지 않고 '폴더 없음'이 됩니다.",
+                "폴더 삭제", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return false;
+            Sync.DeleteFolder(folder);
+            AfterFolderChange();
+            return true;
+        }
+
+        private void AfterFolderChange()
+        {
+            foreach (var w in _windows.Values) w.ApplyFromModel();
+            SaveSoon();
+        }
 
         // ---------- 다른 창 ----------
 
@@ -293,8 +346,7 @@ namespace NotionSticky
             while (Sync.IsConfigured && DateTime.UtcNow < deadline)
             {
                 if (Sync.IsRunning) { await Task.Delay(100); continue; }
-                bool pending = Store.Data.Notes.Any(n => n.SyncError == null && (n.DirtyContent || n.DirtyMeta || n.PendingDelete));
-                if (!pending) break;
+                if (!Sync.HasPending) break;
                 var run = Sync.RunOnceAsync(false);
                 var left = deadline - DateTime.UtcNow;
                 if (left <= TimeSpan.Zero) break;

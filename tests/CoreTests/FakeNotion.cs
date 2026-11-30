@@ -67,7 +67,37 @@ namespace CoreTests
             }
         }
         public void EditLine(Page p, int index, string text) { lock (_lock) { p.Children[index].Text = text; p.Children[index].Data = null; p.Edited = Rounded(); } }
-        public void SetProp(Page p, string name, string? value) { lock (_lock) { p.Props[name] = value; p.Edited = Rounded(); } }
+        public void SetProp(Page p, string name, string? value)
+        {
+            lock (_lock)
+            {
+                if (value != null) AddOption(DataSources[p.DsId], name, value);
+                p.Props[name] = value; p.Edited = Rounded();
+            }
+        }
+        public List<string> OptionsOf(string dsId, string prop)
+        {
+            lock (_lock) return DataSources[dsId].Properties[prop]!["select"]!["options"]!.AsArray()
+                .Select(o => o!["name"]!.GetValue<string>()).ToList();
+        }
+        /// <summary>Notion 화면에서 선택 항목 이름을 바꾼 것.</summary>
+        public void RenameOption(string dsId, string prop, string from, string to)
+        {
+            lock (_lock)
+            {
+                foreach (var o in DataSources[dsId].Properties[prop]!["select"]!["options"]!.AsArray())
+                    if (o!["name"]!.GetValue<string>() == from) o["name"] = to;
+                foreach (var p in Pages.Values.Where(p => p.DsId == dsId))
+                    if (p.Props.GetValueOrDefault(prop) == from) p.Props[prop] = to;
+            }
+        }
+        private static void AddOption(DataSource d, string prop, string name)
+        {
+            if (d.Properties[prop]?["select"] is not JsonObject select) return;
+            var options = select["options"]!.AsArray();
+            if (!options.Any(o => o!["name"]!.GetValue<string>() == name))
+                options.Add((JsonNode)new JsonObject { ["id"] = NewId(), ["name"] = name, ["color"] = "default" });
+        }
         public void TrashPage(Page p) { lock (_lock) { p.Trash = true; p.Edited = Rounded(); } }
         public string TextOf(Page p) { lock (_lock) return string.Join("\n", p.Children.Select(c => c.Text)); }
         public Page PageOf(string id) => Pages[Guid.Parse(id).ToString()];
@@ -162,7 +192,11 @@ namespace CoreTests
             foreach (var kv in input)
             {
                 string type = kv.Value!.AsObject().First().Key;
-                o[kv.Key] = new JsonObject { ["id"] = kv.Key, ["name"] = kv.Key, ["type"] = type };
+                var prop = new JsonObject { ["id"] = kv.Key, ["name"] = kv.Key, ["type"] = type };
+                var value = kv.Value![type]!.DeepClone().AsObject();
+                if (type == "select" && value["options"] == null) value["options"] = new JsonArray();
+                prop[type] = value;
+                o[kv.Key] = prop;
             }
             return o;
         }
@@ -176,7 +210,12 @@ namespace CoreTests
                 if (!ds.Properties.ContainsKey(kv.Key)) throw new Bad($"{kv.Key} is not a property that exists.");
                 var type = ds.Properties[kv.Key]!["type"]!.GetValue<string>();
                 if (type == "title") p.Props[kv.Key] = PlainOfInput(kv.Value!["title"]);
-                else if (type == "select") p.Props[kv.Key] = kv.Value!["select"]?["name"]?.GetValue<string>();
+                else if (type == "select")
+                {
+                    var name = kv.Value!["select"]?["name"]?.GetValue<string>();
+                    if (name != null) AddOption(ds, kv.Key, name);
+                    p.Props[kv.Key] = name;
+                }
             }
         }
 
@@ -239,7 +278,15 @@ namespace CoreTests
                 var d = DataSources.Values.FirstOrDefault(x => NotionSticky.Core.NotionIds.Same(x.Id, m.Groups[1].Value))
                         ?? throw new Bad("Could not find data_source", 404);
                 if (method == "PATCH")
+                {
                     foreach (var kv in NormalizeSchema(body!["properties"]!.AsObject())) d.Properties[kv.Key] = kv.Value!.DeepClone();
+                    // 실제 Notion처럼, 항목을 빼면 그 값을 쓰던 페이지는 비워진다.
+                    foreach (var p in Pages.Values.Where(p => p.DsId == d.Id))
+                        foreach (var key in p.Props.Keys.ToList())
+                            if (d.Properties[key]?["select"]?["options"] is JsonArray options && p.Props[key] != null &&
+                                !options.Any(o => o!["name"]!.GetValue<string>() == p.Props[key]))
+                                p.Props[key] = null;
+                }
                 return DsJson(d);
             }
 

@@ -22,6 +22,7 @@ namespace NotionSticky.Core
         private DateTime _pushDueAt = DateTime.MaxValue;
         private DateTime _lastPull = DateTime.MinValue;
         private DateTime _retryAt = DateTime.MinValue;
+        private string? _folderError;
 
         public event Action<Note>? NoteUpdatedRemotely;
         public event Action<Note>? NoteAddedRemotely;
@@ -74,6 +75,144 @@ namespace NotionSticky.Core
             SchedulePush(PushDelay);
         }
 
+        public void MarkTitleChanged(Note n)
+        {
+            n.DirtyTitle = true;
+            n.SyncError = null;
+            n.UpdatedAt = Now();
+            SchedulePush(PushDelay);
+        }
+
+        // ---------- 폴더 ----------
+
+        private AppData Data => _store.Data;
+
+        private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>화면에 보여 줄 폴더 목록 (빈 폴더 포함).</summary>
+        public List<string> Folders() =>
+            Data.Folders
+                .Concat(Data.Notes.Where(n => !n.PendingDelete).Select(n => n.Folder))
+                .Where(f => f.Length > 0).Distinct().ToList();
+
+        /// <summary>새 폴더를 만든다. 못 만들면 이유를, 만들었으면 null 을 돌려준다.</summary>
+        public string? AddFolder(string name)
+        {
+            var clean = CleanSelect(name);
+            if (clean.Length == 0) return "폴더 이름을 적어 주세요.";
+            if (Folders().Any(f => SameName(f, clean))) return "같은 이름의 폴더가 이미 있습니다.";
+
+            // 방금 지워서 아직 Notion에 남아 있는 이름이면 지우기를 취소한다.
+            var removed = Data.RemovedFolders.Keys.FirstOrDefault(f => SameName(f, clean));
+            if (removed != null)
+            {
+                Data.RemovedFolders.Remove(removed);
+                clean = removed;
+            }
+            else Data.NewFolders.Add(clean);
+            Data.Folders.Add(clean);
+            SchedulePush(TimeSpan.Zero);
+            return null;
+        }
+
+        /// <summary>폴더 이름을 바꾼다. 못 바꾸면 이유를, 바꿨으면 null 을 돌려준다.</summary>
+        public string? RenameFolder(string oldName, string newName)
+        {
+            var clean = CleanSelect(newName);
+            if (clean == oldName) return null;
+            if (clean.Length == 0) return "폴더 이름을 적어 주세요.";
+            if (SameName(clean, oldName)) return "영어 대문자·소문자만 바꾸는 것은 Notion에서 해 주세요.";
+            if (Folders().Any(f => SameName(f, clean))) return "같은 이름의 폴더가 이미 있습니다.";
+
+            // Notion API는 항목 이름을 바꿀 수 없어서: 새 폴더를 만들고, 메모를 옮기고, 예전 폴더를 지운다.
+            int index = Data.Folders.IndexOf(oldName);
+            var error = AddFolder(clean);
+            if (error != null) return error;
+            var added = Data.Folders[^1];
+            if (index >= 0)
+            {
+                Data.Folders.RemoveAt(Data.Folders.Count - 1);
+                Data.Folders.Insert(index, added);
+            }
+            MoveAndRemove(oldName, added);
+            return null;
+        }
+
+        /// <summary>폴더를 지운다. 안의 메모는 지우지 않고 "폴더 없음"이 된다.</summary>
+        public void DeleteFolder(string name) => MoveAndRemove(name, "");
+
+        private void MoveAndRemove(string from, string to)
+        {
+            foreach (var n in Data.Notes.Where(n => !n.PendingDelete && n.Folder == from).ToList())
+            {
+                n.Folder = to;
+                MarkMetaChanged(n);
+            }
+            Data.Folders.Remove(from);
+            foreach (var key in Data.RemovedFolders.Keys.ToList())
+                if (Data.RemovedFolders[key] == from) Data.RemovedFolders[key] = to;
+            if (!Data.NewFolders.Remove(from)) Data.RemovedFolders[from] = to;
+            SchedulePush(TimeSpan.Zero);
+        }
+
+        private static JsonObject OptionsPatch(JsonArray options) => new()
+        {
+            [NotionSchema.FolderName] = new JsonObject { ["select"] = new JsonObject { ["options"] = options } },
+        };
+
+        private async Task PushNewFoldersAsync()
+        {
+            if (Data.NewFolders.Count == 0) return;
+            var client = _client!;
+            var sending = Data.NewFolders.ToList();
+            var ds = await client.GetDataSourceAsync(Settings.DataSourceId!);
+            var current = NotionClient.GetSelectOptions(ds, NotionSchema.FolderName);
+            if (current == null) return;
+
+            var missing = sending.Where(f => !current.Any(o => SameName(o["name"]!.GetValue<string>(), f))).ToList();
+            if (missing.Count > 0)
+            {
+                var options = new JsonArray();
+                foreach (var o in current) options.Add((JsonNode)o.DeepClone());
+                foreach (var f in missing) options.Add((JsonNode)new JsonObject { ["name"] = f });
+                try { await client.UpdateDataSourceAsync(Settings.DataSourceId!, OptionsPatch(options)); }
+                catch (NotionException ex) when (ex.Status == 400) { _folderError = ex.Message; }
+            }
+            foreach (var f in sending) Data.NewFolders.Remove(f);
+        }
+
+        private async Task RemoveFoldersAsync()
+        {
+            if (Data.RemovedFolders.Count == 0) return;
+            // 아직 못 옮긴 메모가 있으면 지우지 않는다 (지우면 Notion에서 폴더 값이 비어 버린다).
+            if (Data.Notes.Any(n => n.PageId != null && n.DirtyMeta)) return;
+            var client = _client!;
+            var removing = Data.RemovedFolders.Keys.ToList();
+            var ds = await client.GetDataSourceAsync(Settings.DataSourceId!);
+            var current = NotionClient.GetSelectOptions(ds, NotionSchema.FolderName);
+            if (current == null) return;
+
+            var keep = current.Where(o => !removing.Contains(o["name"]!.GetValue<string>())).ToList();
+            if (keep.Count != current.Count)
+            {
+                var options = new JsonArray();
+                foreach (var o in keep) options.Add((JsonNode)o.DeepClone());
+                try { await client.UpdateDataSourceAsync(Settings.DataSourceId!, OptionsPatch(options)); }
+                catch (NotionException ex) when (ex.Status == 400) { _folderError = ex.Message; }
+            }
+            foreach (var f in removing) Data.RemovedFolders.Remove(f);
+        }
+
+        private async Task PullFoldersAsync()
+        {
+            var ds = await _client!.GetDataSourceAsync(Settings.DataSourceId!);
+            var options = NotionClient.GetSelectOptions(ds, NotionSchema.FolderName);
+            if (options == null) return;
+            Data.Folders = options.Select(o => o["name"]!.GetValue<string>())
+                .Where(f => !Data.RemovedFolders.ContainsKey(f))
+                .Concat(Data.NewFolders).Distinct().ToList();
+        }
+
         public void DeleteNote(Note n)
         {
             n.IsOpen = false;
@@ -86,13 +225,17 @@ namespace NotionSticky.Core
         public void ResetLinks()
         {
             foreach (var n in _store.Data.Notes.Where(n => n.PendingDelete).ToList()) _store.MoveToTrash(n);
+            // 폴더(빈 폴더 포함)도 새 DB에 다시 만든다.
+            Data.NewFolders = Folders();
+            Data.RemovedFolders.Clear();
             foreach (var n in _store.Data.Notes)
             {
                 n.PageId = null;
                 n.Remote = new RemoteState();
                 n.SyncError = null;
-                n.DirtyContent = n.Text.Length > 0 || n.Folder.Length > 0 || n.FixedTitle != null;
+                n.DirtyContent = n.Text.Length > 0 || n.Title.Length > 0;
                 n.DirtyMeta = false;
+                n.DirtyTitle = false;
             }
             _lastPull = DateTime.MinValue;
         }
@@ -124,14 +267,16 @@ namespace NotionSticky.Core
                     bool doPull = pull || _rerunPull;
                     _rerun = false; _rerunPull = false; pull = false;
                     _pushDueAt = DateTime.MaxValue;
+                    _folderError = null;
                     SetStatus("동기화 중…");
-                    if (doPull) { await PullAsync(); _lastPull = Now(); }
+                    // 폴더를 지우기 전에는 Notion의 최신 상태를 먼저 읽어, 옮길 메모를 빠뜨리지 않는다.
+                    if (doPull || Data.RemovedFolders.Count > 0) { await PullAsync(); _lastPull = Now(); }
                     await PushAllAsync();
                 } while (_rerun);
                 _retryAt = DateTime.MinValue;
                 var errors = _store.Data.Notes.Count(n => n.SyncError != null);
-                SetStatus(errors > 0
-                    ? $"동기화됨 {DateTime.Now:HH:mm} (메모 {errors}개 실패)"
+                SetStatus(_folderError != null ? "폴더 변경 실패: " + Short(_folderError)
+                    : errors > 0 ? $"동기화됨 {DateTime.Now:HH:mm} (메모 {errors}개 실패)"
                     : $"동기화됨 {DateTime.Now:HH:mm}");
             }
             catch (NotionException ex) when (ex.Status == 401)
@@ -162,7 +307,7 @@ namespace NotionSticky.Core
             finally
             {
                 _running = false;
-                if (_pushDueAt == DateTime.MaxValue && _store.Data.Notes.Any(NeedsPush)) _pushDueAt = Now();
+                if (_pushDueAt == DateTime.MaxValue && HasPending) _pushDueAt = Now();
                 SyncFinished?.Invoke();
             }
         }
@@ -173,30 +318,38 @@ namespace NotionSticky.Core
 
         private static bool NeedsPush(Note n) =>
             n.SyncError == null &&
-            (n.PendingDelete || n.DirtyContent || n.DirtyMeta);
+            (n.PendingDelete || n.DirtyContent || n.DirtyMeta || n.DirtyTitle);
+
+        /// <summary>아직 Notion에 보내지 못한 것이 있는지.</summary>
+        public bool HasPending =>
+            _store.Data.Notes.Any(NeedsPush) || Data.NewFolders.Count > 0 ||
+            (Data.RemovedFolders.Count > 0 && !_store.Data.Notes.Any(n => n.PageId != null && n.DirtyMeta));
 
         private async Task PushAllAsync()
         {
+            await PushNewFoldersAsync();
             foreach (var note in _store.Data.Notes.ToList())
             {
                 if (!_store.Data.Notes.Contains(note) || !NeedsPush(note)) continue;
                 await PushNoteAsync(note);
             }
+            await RemoveFoldersAsync();
         }
 
-        private JsonObject BuildProps(Note n, bool includeTitle)
+        private JsonObject BuildProps(Note n, bool includeMeta, bool includeTitle)
         {
-            var props = new JsonObject
+            var props = new JsonObject();
+            if (includeMeta)
             {
-                [NotionSchema.ColorName] = new JsonObject
+                props[NotionSchema.ColorName] = new JsonObject
                 {
                     ["select"] = new JsonObject { ["name"] = NoteColors.IsValid(n.Color) ? n.Color : NoteColors.Default },
-                },
-                [NotionSchema.FolderName] = new JsonObject
+                };
+                props[NotionSchema.FolderName] = new JsonObject
                 {
                     ["select"] = string.IsNullOrWhiteSpace(n.Folder) ? null : new JsonObject { ["name"] = CleanSelect(n.Folder) },
-                },
-            };
+                };
+            }
             if (includeTitle)
                 props[Settings.TitleProperty] = new JsonObject { ["title"] = NotionClient.RichText(n.Title) };
             return props;
@@ -229,20 +382,21 @@ namespace NotionSticky.Core
             var text = note.Text;
             var color = note.Color;
             var folder = note.Folder;
+            var title = note.Title;
 
             if (note.PageId == null)
             {
-                if (text.Length == 0 && folder.Length == 0 && note.FixedTitle == null)
+                // 제목도 본문도 없는 메모는 아직 Notion에 만들지 않는다.
+                if (text.Length == 0 && title.Length == 0)
                 {
-                    note.DirtyContent = note.DirtyMeta = false;
+                    note.DirtyContent = note.DirtyMeta = note.DirtyTitle = false;
                     return;
                 }
                 var lines = NoteText.SplitLines(text);
                 var first = new JsonArray();
                 foreach (var l in lines.Take(100)) first.Add(NotionClient.Paragraph(l));
                 JsonNode page;
-                var title = note.Title;
-                try { page = await client.CreatePageAsync(ds, BuildProps(note, includeTitle: true), first); }
+                try { page = await client.CreatePageAsync(ds, BuildProps(note, includeMeta: true, includeTitle: true), first); }
                 catch (NotionException ex) when (ex.Status == 400)
                 {
                     note.SyncError = ex.Message;
@@ -269,7 +423,6 @@ namespace NotionSticky.Core
                     Blocks = await client.ListTextBlocksAsync(note.PageId),
                     SyncedText = text,
                     LastEdited = lastEdited,
-                    Title = title,
                 };
             }
             else
@@ -291,11 +444,11 @@ namespace NotionSticky.Core
                             }
                         }
                         note.Remote.SyncedText = text;
-                        // 제목은 앱이 정하는 메모이고, 첫 줄이 바뀐 경우에만 보낸다.
-                        var newTitle = note.Title;
-                        bool sendTitle = note.FixedTitle == null && newTitle != note.Remote.Title;
-                        var page = await client.UpdatePageAsync(note.PageId, BuildProps(note, sendTitle));
-                        if (sendTitle) note.Remote.Title = newTitle;
+                        // 앱에서 바꾼 속성만 보낸다. 안 바꾼 것은 Notion의 값을 덮어쓰지 않는다.
+                        var props = BuildProps(note, note.DirtyMeta, note.DirtyTitle);
+                        var page = props.Count > 0
+                            ? await client.UpdatePageAsync(note.PageId, props)
+                            : await client.GetPageAsync(note.PageId);
                         note.Remote.LastEdited = page["last_edited_time"]?.GetValue<string>();
                         break;
                     }
@@ -331,7 +484,8 @@ namespace NotionSticky.Core
             // 보내는 동안 사용자가 더 고쳤으면 다시 보내야 하니 dirty 를 유지한다.
             if (note.Text == text) note.DirtyContent = false;
             if (note.Color == color && note.Folder == folder) note.DirtyMeta = false;
-            if (note.DirtyContent || note.DirtyMeta) SchedulePush(PushDelay);
+            if (note.Title == title) note.DirtyTitle = false;
+            if (note.DirtyContent || note.DirtyMeta || note.DirtyTitle) SchedulePush(PushDelay);
         }
 
         /// <summary>
@@ -481,6 +635,7 @@ namespace NotionSticky.Core
         private async Task PullAsync()
         {
             var client = _client!;
+            await PullFoldersAsync();
             var pages = await client.QueryAllPagesAsync(Settings.DataSourceId!);
             var seen = new HashSet<string>();
 
@@ -494,6 +649,10 @@ namespace NotionSticky.Core
                 var remoteColor = NotionClient.GetSelectName(page, NotionSchema.ColorName);
                 var remoteTitle = NotionClient.GetPageTitle(page);
 
+                // 앱에서 이름을 바꾸거나 지운 폴더에 들어 있으면 옮긴다.
+                bool moved = Data.RemovedFolders.TryGetValue(remoteFolder, out var target);
+                if (moved) remoteFolder = target!;
+
                 var note = _store.FindByPage(pageId);
                 if (note == null)
                 {
@@ -506,8 +665,9 @@ namespace NotionSticky.Core
                         Folder = remoteFolder,
                         Color = NoteColors.IsValid(remoteColor) ? remoteColor! : NoteColors.Default,
                         IsOpen = false,
-                        FixedTitle = remoteTitle.Length > 0 ? remoteTitle : null, // Notion에 있던 제목은 지킨다
-                        Remote = new RemoteState { Blocks = blocks, SyncedText = t, LastEdited = edited, Title = remoteTitle },
+                        Title = remoteTitle,
+                        DirtyMeta = moved,
+                        Remote = new RemoteState { Blocks = blocks, SyncedText = t, LastEdited = edited },
                     };
                     if (DateTime.TryParse(page["created_time"]?.GetValue<string>(), out var ct)) note.CreatedAt = ct.ToUniversalTime();
                     note.UpdatedAt = Now();
@@ -518,17 +678,12 @@ namespace NotionSticky.Core
                 if (note.PendingDelete) continue;
 
                 bool changed = false;
-                // Notion에서 제목을 바꿨으면 그 제목을 쓴다.
-                if (remoteTitle != (note.Remote.Title ?? NoteText.TitleOf(note.Remote.SyncedText)))
-                {
-                    note.FixedTitle = remoteTitle.Length > 0 ? remoteTitle : null;
-                    changed = true;
-                }
-                note.Remote.Title = remoteTitle;
+                if (!note.DirtyTitle && note.Title != remoteTitle) { note.Title = remoteTitle; changed = true; }
                 if (!note.DirtyMeta)
                 {
                     if (note.Folder != remoteFolder) { note.Folder = remoteFolder; changed = true; }
                     if (NoteColors.IsValid(remoteColor) && note.Color != remoteColor) { note.Color = remoteColor!; changed = true; }
+                    if (moved) note.DirtyMeta = true;
                 }
 
                 if (MaybeChanged(edited, note.Remote.LastEdited))
@@ -568,7 +723,7 @@ namespace NotionSticky.Core
                 {
                     note.PageId = null;
                     note.Remote = new RemoteState();
-                    note.DirtyContent = note.Text.Length > 0 || note.FixedTitle != null;
+                    note.DirtyContent = note.Text.Length > 0 || note.Title.Length > 0;
                     if (note.DirtyContent) SchedulePush(TimeSpan.Zero);
                 }
                 else if (NotionClient.IsTrashed(page) || !InThisDataSource(page))

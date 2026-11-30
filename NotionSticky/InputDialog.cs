@@ -1,14 +1,13 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace NotionSticky
 {
-    /// <summary>글자 하나를 묻는 작은 창 (폴더 이름 등). 목록에서 고르거나 직접 입력할 수 있다.</summary>
+    /// <summary>글자 하나를 묻는 작은 창 (폴더 이름 등).</summary>
     public static class InputDialog
     {
-        public static string? Ask(Window? owner, string title, string prompt, string initial, IEnumerable<string> choices)
+        public static string? Ask(Window? owner, string title, string prompt, string initial)
         {
             var win = new Window
             {
@@ -25,9 +24,7 @@ namespace NotionSticky
             var panel = new StackPanel { Margin = new Thickness(16) };
             panel.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
 
-            var box = new ComboBox { IsEditable = true, Text = initial, Padding = new Thickness(4) };
-            foreach (var c in choices) box.Items.Add(c);
-            box.Text = initial;
+            var box = new TextBox { Text = initial, Padding = new Thickness(4), MaxLength = 100 };
             panel.Children.Add(box);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
@@ -39,7 +36,7 @@ namespace NotionSticky
             panel.Children.Add(buttons);
 
             win.Content = panel;
-            win.Loaded += (s, e) => { box.Focus(); Keyboard.Focus(box); };
+            win.Loaded += (s, e) => { box.Focus(); Keyboard.Focus(box); box.SelectAll(); };
 
             return win.ShowDialog() == true ? box.Text : null;
         }

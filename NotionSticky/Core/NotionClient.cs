@@ -163,6 +163,13 @@ namespace NotionSticky.Core
         public static string? GetSelectName(JsonNode page, string prop) =>
             page["properties"]?[prop]?["select"]?["name"]?.GetValue<string>();
 
+        /// <summary>data source 의 선택 속성 항목들. 그 속성이 없으면 null.</summary>
+        public static List<JsonNode>? GetSelectOptions(JsonNode dataSource, string prop)
+        {
+            if (dataSource["properties"]?[prop]?["select"] is not JsonObject select) return null;
+            return ((select["options"] as JsonArray) ?? new JsonArray()).Where(x => x != null).Select(x => x!).ToList();
+        }
+
         public static bool IsTrashed(JsonNode page) =>
             (page["in_trash"]?.GetValue<bool>() ?? false) || (page["archived"]?.GetValue<bool>() ?? false);
 

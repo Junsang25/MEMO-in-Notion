@@ -1,7 +1,6 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -69,6 +68,16 @@ namespace NotionSticky
         /// <summary>Note 의 내용을 화면에 다시 그린다 (Notion에서 바뀌었을 때).</summary>
         public void ApplyFromModel()
         {
+            if (TitleBox.Text != Note.Title)
+            {
+                _suppress = true;
+                int titleCaret = TitleBox.CaretIndex;
+                TitleBox.Text = Note.Title;
+                TitleBox.CaretIndex = Math.Min(titleCaret, Note.Title.Length);
+                _suppress = false;
+            }
+            UpdateTitleHint();
+
             var text = Note.Text.Replace("\n", "\r\n");
             if (Body.Text != text)
             {
@@ -79,10 +88,8 @@ namespace NotionSticky
                 _suppress = false;
             }
             ApplyColor();
-            var folderText = Note.Folder.Length > 0 ? "📁 " + Note.Folder : "";
-            // Notion에서 정한 제목은 본문에 없으므로 위쪽 막대에 보여 준다.
-            FolderLabel.Text = string.Join("  ", new[] { Note.FixedTitle ?? "", folderText }.Where(s => s.Length > 0));
-            Title = Note.Title;
+            FolderLabel.Text = "📁 " + (Note.Folder.Length > 0 ? Note.Folder : "폴더 없음") + " ▾";
+            Title = Note.DisplayTitle;
         }
 
         private void ApplyColor()
@@ -96,15 +103,76 @@ namespace NotionSticky
             CloseButton.Foreground = fore;
             MenuButton.Foreground = fore;
             PinButton.Foreground = fore;
-            FolderLabel.Foreground = fore;
+            FolderButton.Foreground = fore;
+            TitleBox.Foreground = fore;
+            TitleBox.CaretBrush = fore;
+            TitleHint.Foreground = fore;
+            Divider.Background = fore;
+            Divider.Opacity = 0.15;
         }
 
         private void Body_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppress) return;
             Note.Text = NoteText.Normalize(Body.Text);
-            Title = Note.Title;
+            Title = Note.DisplayTitle;
             A.OnNoteEdited(Note);
+        }
+
+        private void UpdateTitleHint() =>
+            TitleHint.Visibility = TitleBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        private void Title_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            UpdateTitleHint();
+            if (_suppress) return;
+            Note.Title = TitleBox.Text;
+            Title = Note.DisplayTitle;
+            A.OnNoteTitleEdited(Note);
+        }
+
+        private void Title_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter && e.Key != Key.Down) return;
+            Body.Focus();
+            Body.CaretIndex = 0;
+            e.Handled = true;
+        }
+
+        private void FolderButton_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu();
+            AddFolderItems(menu.Items);
+            menu.PlacementTarget = FolderButton;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void AddFolderItems(ItemCollection items)
+        {
+            var names = A.Folders();
+            names.Insert(0, "");
+            foreach (var name in names)
+            {
+                // TextBlock 을 쓰면 이름의 "_" 가 단축키 표시로 사라지지 않는다.
+                var item = new MenuItem
+                {
+                    Header = new TextBlock { Text = name.Length > 0 ? name : "폴더 없음" },
+                    IsCheckable = true,
+                    IsChecked = Note.Folder == name,
+                };
+                var captured = name;
+                item.Click += (s, a) => A.SetFolder(Note, captured);
+                items.Add(item);
+            }
+            items.Add(new Separator());
+            var add = new MenuItem { Header = "새 폴더…" };
+            add.Click += (s, a) =>
+            {
+                var created = A.AskNewFolder(this);
+                if (created != null) A.SetFolder(Note, created);
+            };
+            items.Add(add);
         }
 
         private void SaveBounds()
@@ -154,8 +222,8 @@ namespace NotionSticky
             }
             menu.Items.Add(colorRow);
 
-            var folder = new MenuItem { Header = "폴더 지정…" };
-            folder.Click += (s, a) => AskFolder();
+            var folder = new MenuItem { Header = "폴더" };
+            AddFolderItems(folder.Items);
             menu.Items.Add(folder);
 
             menu.Items.Add(new Separator());
@@ -184,17 +252,6 @@ namespace NotionSticky
             if (Note.Color == name) return;
             Note.Color = name;
             ApplyColor();
-            A.OnNoteMetaEdited(Note);
-        }
-
-        private void AskFolder()
-        {
-            var result = InputDialog.Ask(this, "폴더", "폴더 이름을 입력하거나 고르세요. 비워 두면 폴더 없음.", Note.Folder, A.Folders());
-            if (result == null) return;
-            result = result.Trim();
-            if (result == Note.Folder) return;
-            Note.Folder = result;
-            ApplyFromModel();
             A.OnNoteMetaEdited(Note);
         }
 

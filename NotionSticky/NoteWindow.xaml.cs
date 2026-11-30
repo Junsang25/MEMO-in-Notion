@@ -1,0 +1,242 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using NotionSticky.Core;
+
+namespace NotionSticky
+{
+    public partial class NoteWindow : Window
+    {
+        public Note Note { get; }
+        private bool _suppress;
+        private bool _silentClose;
+        private bool _ready;
+
+        private static App A => App.Instance;
+
+        public NoteWindow(Note note)
+        {
+            InitializeComponent();
+            Note = note;
+
+            Width = Math.Max(MinWidth, note.Width);
+            Height = Math.Max(MinHeight, note.Height);
+            if (note.Left is double l && note.Top is double t && IsOnScreen(l, t))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = l;
+                Top = t;
+            }
+            else
+            {
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
+
+            Topmost = note.Pinned;
+            PinButton.IsChecked = note.Pinned;
+            ApplyFromModel();
+
+            Loaded += (s, e) =>
+            {
+                _ready = true;
+                SaveBounds();
+                Body.Focus();
+                Body.CaretIndex = Body.Text.Length;
+            };
+            LocationChanged += (s, e) => SaveBounds();
+            SizeChanged += (s, e) => SaveBounds();
+            StateChanged += (s, e) =>
+            {
+                // 제목 막대를 두 번 눌러도 최대화되지 않게 한다 (Sticky Notes와 같게).
+                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            };
+            PreviewKeyDown += OnPreviewKeyDown;
+        }
+
+        private static bool IsOnScreen(double left, double top) =>
+            left >= SystemParameters.VirtualScreenLeft - 50 &&
+            top >= SystemParameters.VirtualScreenTop - 10 &&
+            left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60 &&
+            top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 40;
+
+        /// <summary>Note 의 내용을 화면에 다시 그린다 (Notion에서 바뀌었을 때).</summary>
+        public void ApplyFromModel()
+        {
+            var text = Note.Text.Replace("\n", "\r\n");
+            if (Body.Text != text)
+            {
+                _suppress = true;
+                int caret = Body.CaretIndex;
+                Body.Text = text;
+                Body.CaretIndex = Math.Min(caret, text.Length);
+                _suppress = false;
+            }
+            ApplyColor();
+            FolderLabel.Text = Note.Folder.Length > 0 ? "📁 " + Note.Folder : "";
+            Title = Note.Title;
+        }
+
+        private void ApplyColor()
+        {
+            var fore = NotePalette.Fore(Note.Color);
+            Background = NotePalette.Body(Note.Color);
+            Header.Background = NotePalette.Header(Note.Color);
+            Body.Foreground = fore;
+            Body.CaretBrush = fore;
+            NewButton.Foreground = fore;
+            CloseButton.Foreground = fore;
+            MenuButton.Foreground = fore;
+            PinButton.Foreground = fore;
+            FolderLabel.Foreground = fore;
+        }
+
+        private void Body_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_suppress) return;
+            Note.Text = NoteText.Normalize(Body.Text);
+            Title = Note.Title;
+            A.OnNoteEdited(Note);
+        }
+
+        private void SaveBounds()
+        {
+            if (!_ready || WindowState != WindowState.Normal) return;
+            Note.Left = Left;
+            Note.Top = Top;
+            Note.Width = ActualWidth;
+            Note.Height = ActualHeight;
+            A.SaveSoon();
+        }
+
+        private void NewButton_Click(object sender, RoutedEventArgs e) => A.NewNote(Note);
+
+        private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+        private void PinButton_Click(object sender, RoutedEventArgs e)
+        {
+            Note.Pinned = PinButton.IsChecked == true;
+            Topmost = Note.Pinned;
+            A.SaveSoon();
+        }
+
+        private void MenuButton_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu();
+
+            var colorRow = new MenuItem { Header = "색상", StaysOpenOnClick = true, IsEnabled = true };
+            foreach (var name in NoteColors.Names)
+            {
+                var swatch = new Rectangle
+                {
+                    Width = 16, Height = 16,
+                    Fill = NotePalette.Header(name),
+                    Stroke = Brushes.Gray, StrokeThickness = 0.5,
+                };
+                var item = new MenuItem
+                {
+                    Header = name,
+                    Icon = swatch,
+                    IsCheckable = true,
+                    IsChecked = Note.Color == name,
+                };
+                var captured = name;
+                item.Click += (s, a) => SetColor(captured);
+                colorRow.Items.Add(item);
+            }
+            menu.Items.Add(colorRow);
+
+            var folder = new MenuItem { Header = "폴더 지정…" };
+            folder.Click += (s, a) => AskFolder();
+            menu.Items.Add(folder);
+
+            menu.Items.Add(new Separator());
+
+            var list = new MenuItem { Header = "메모 목록" };
+            list.Click += (s, a) => A.ShowList();
+            menu.Items.Add(list);
+
+            var open = new MenuItem { Header = "Notion에서 열기", IsEnabled = Note.PageId != null };
+            open.Click += (s, a) => OpenInNotion(Note);
+            menu.Items.Add(open);
+
+            menu.Items.Add(new Separator());
+
+            var del = new MenuItem { Header = "메모 삭제 (Ctrl+D)" };
+            del.Click += (s, a) => ConfirmDelete();
+            menu.Items.Add(del);
+
+            menu.PlacementTarget = MenuButton;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void SetColor(string name)
+        {
+            if (Note.Color == name) return;
+            Note.Color = name;
+            ApplyColor();
+            A.OnNoteMetaEdited(Note);
+        }
+
+        private void AskFolder()
+        {
+            var result = InputDialog.Ask(this, "폴더", "폴더 이름을 입력하거나 고르세요. 비워 두면 폴더 없음.", Note.Folder, A.Folders());
+            if (result == null) return;
+            result = result.Trim();
+            if (result == Note.Folder) return;
+            Note.Folder = result;
+            ApplyFromModel();
+            A.OnNoteMetaEdited(Note);
+        }
+
+        public static void OpenInNotion(Note note)
+        {
+            if (note.PageId == null) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://www.notion.so/" + NotionIds.Normalize(note.PageId)) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Notion 열기 실패"); }
+        }
+
+        private void ConfirmDelete()
+        {
+            if (ConfirmDelete(this, Note)) A.DeleteNote(Note);
+        }
+
+        public static bool ConfirmDelete(Window owner, Note note)
+        {
+            var msg = note.PageId != null
+                ? "이 메모를 지울까요?\nNotion 페이지도 휴지통으로 이동합니다 (Notion 휴지통에서 복구할 수 있음)."
+                : "이 메모를 지울까요?";
+            return MessageBox.Show(owner, msg, "메모 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        }
+
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+            if (e.Key == Key.N) { A.NewNote(Note); e.Handled = true; }
+            else if (e.Key == Key.D) { ConfirmDelete(); e.Handled = true; }
+            else if (e.Key == Key.W) { Close(); e.Handled = true; }
+        }
+
+        /// <summary>앱이 닫는 경우 (Notion에서 지워짐, 앱에서 삭제). 사용자가 닫은 것으로 치지 않는다.</summary>
+        public void CloseSilently()
+        {
+            _silentClose = true;
+            Close();
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (!_silentClose && !e.Cancel && !A.IsQuitting) A.OnNoteClosedByUser(Note);
+        }
+    }
+}

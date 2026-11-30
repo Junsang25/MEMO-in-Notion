@@ -1,0 +1,56 @@
+name: Build Windows app
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test sync engine (fake Notion server)
+        run: dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
+
+      - name: Build NotionSticky.exe (single file, no .NET install needed)
+        run: >
+          dotnet publish NotionSticky/NotionSticky.csproj -c Release -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NotionSticky-win-x64
+          path: publish/NotionSticky.exe
+          if-no-files-found: error
+
+  release:
+    # main 브랜치에 올라가면 Releases 페이지의 "latest"에 exe를 올린다.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NotionSticky-win-x64
+      - name: Publish "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --repo "$REPO" --yes --cleanup-tag || true
+          gh release create latest NotionSticky.exe --repo "$REPO" \
+            --title "Notion Sticky (최신 빌드)" \
+            --notes "main 브랜치의 최신 빌드입니다. NotionSticky.exe 를 받아 실행하세요. (.NET 설치 필요 없음)" \
+            --target "${{ github.sha }}"

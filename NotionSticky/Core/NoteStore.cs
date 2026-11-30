@@ -1,0 +1,68 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace NotionSticky.Core
+{
+    /// <summary>메모를 이 PC의 JSON 파일에 저장한다. 인터넷이 없어도 항상 여기 먼저 저장된다.</summary>
+    public class NoteStore
+    {
+        private static readonly JsonSerializerOptions Options = new()
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+
+        public string FilePath { get; }
+        public AppData Data { get; private set; } = new();
+
+        public NoteStore(string filePath)
+        {
+            FilePath = filePath;
+            Load();
+        }
+
+        public void Load()
+        {
+            if (!File.Exists(FilePath)) { Data = new AppData(); return; }
+            try
+            {
+                var json = File.ReadAllText(FilePath);
+                Data = JsonSerializer.Deserialize<AppData>(json, Options) ?? new AppData();
+            }
+            catch (Exception)
+            {
+                // 깨진 파일은 지우지 않고 옆에 복사해 둔다.
+                try { File.Copy(FilePath, FilePath + ".broken-" + DateTime.Now.ToString("yyyyMMddHHmmss")); } catch { }
+                Data = new AppData();
+            }
+        }
+
+        public void Save()
+        {
+            var dir = Path.GetDirectoryName(FilePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Data, Options));
+            File.Move(tmp, FilePath, true);
+        }
+
+        public Note? Find(string id) => Data.Notes.FirstOrDefault(n => n.Id == id);
+
+        public Note? FindByPage(string pageId) =>
+            Data.Notes.FirstOrDefault(n => NotionIds.Same(n.PageId, pageId));
+
+        public void Add(Note note) => Data.Notes.Add(note);
+
+        /// <summary>메모를 목록에서 빼고 보관함에 넣는다.</summary>
+        public void MoveToTrash(Note note)
+        {
+            Data.Notes.Remove(note);
+            note.IsOpen = false;
+            Data.Trash.Insert(0, note);
+            if (Data.Trash.Count > 200) Data.Trash.RemoveRange(200, Data.Trash.Count - 200);
+        }
+    }
+}

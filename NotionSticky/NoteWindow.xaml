@@ -1,7 +1,7 @@
 <Window x:Class="NotionSticky.NoteWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="메모" Width="320" Height="320" MinWidth="200" MinHeight="180"
+        Title="메모" Width="320" Height="320" MinWidth="200" MinHeight="200"
         WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="True"
         BorderThickness="1" BorderBrush="#22000000"
         Background="#FFF8DB" FontFamily="{StaticResource UiFont}">
@@ -16,6 +16,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Border x:Name="Header" Grid.Row="0" Background="#FFEB99">
@@ -63,10 +64,19 @@
         <Border x:Name="Divider" Grid.Row="2" VerticalAlignment="Bottom" Height="1" Margin="10,0"
                 Background="#22000000" IsHitTestVisible="False" />
 
-        <TextBox x:Name="Body" Grid.Row="3" AcceptsReturn="True" AcceptsTab="True"
-                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                 BorderThickness="0" Background="Transparent" Padding="10,8"
-                 FontFamily="Segoe UI, Malgun Gothic" FontSize="15"
-                 SpellCheck.IsEnabled="False" TextChanged="Body_TextChanged" />
+        <RichTextBox x:Name="Body" Grid.Row="3" AcceptsTab="True" VerticalScrollBarVisibility="Auto"
+                     BorderThickness="0" Background="Transparent" Padding="5,8"
+                     FontFamily="Segoe UI, Malgun Gothic" FontSize="15"
+                     SpellCheck.IsEnabled="False" TextChanged="Body_TextChanged" />
+
+        <!-- 서식 막대 -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="4,0,4,3">
+            <Button x:Name="BoldButton" Content="&#xE8DD;" FontSize="13" ToolTip="굵게 (Ctrl+B)"
+                    Click="Bold_Click" Style="{StaticResource HeaderButton}" />
+            <Button x:Name="HighlightButton" Content="&#xE7E6;" FontSize="14" ToolTip="하이라이트 (Ctrl+Shift+H: 노랑)"
+                    Click="Highlight_Click" Style="{StaticResource HeaderButton}" />
+            <Button x:Name="TextColorButton" Content="&#xE8D3;" FontSize="14" ToolTip="글씨 색"
+                    Click="TextColor_Click" Style="{StaticResource HeaderButton}" />
+        </StackPanel>
     </Grid>
 </Window>

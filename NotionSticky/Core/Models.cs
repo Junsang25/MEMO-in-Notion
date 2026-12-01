@@ -31,6 +31,8 @@ namespace NotionSticky.Core
         public List<RemoteBlock> Blocks { get; set; } = new();
         /// <summary>Notion에 있다고 알고 있는 본문.</summary>
         public string? SyncedText { get; set; }
+        /// <summary>Notion에 있다고 알고 있는 서식 (TextStyles.Key).</summary>
+        public string SyncedStyle { get; set; } = "";
         /// <summary>Notion 페이지의 last_edited_time (분 단위로 잘려서 온다).</summary>
         public string? LastEdited { get; set; }
         /// <summary>예전 버전의 data.json 을 옮길 때만 읽는다.</summary>
@@ -44,6 +46,8 @@ namespace NotionSticky.Core
 
         /// <summary>본문. 줄바꿈은 항상 "\n".</summary>
         public string Text { get; set; } = "";
+        /// <summary>본문의 굵게·글씨 색·하이라이트.</summary>
+        public List<StyleSpan> Styles { get; set; } = new();
         public string Color { get; set; } = NoteColors.Default;
         public string Folder { get; set; } = "";
 
@@ -93,7 +97,7 @@ namespace NotionSticky.Core
 
     public class AppData
     {
-        public int Version { get; set; } = 2;
+        public int Version { get; set; } = 3;
         public AppSettings Settings { get; set; } = new();
         public List<Note> Notes { get; set; } = new();
         /// <summary>지운 메모 보관함 (복구용, 최근 200개).</summary>

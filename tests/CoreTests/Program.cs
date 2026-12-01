@@ -221,6 +221,7 @@ namespace CoreTests
             o.Text = o.Text.Replace("둘째", "둘째 고침"); engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
             Check(old.Children.Select(c => c.Id).SequenceEqual(ids) && fake.TextOf(old) == o.Text, "여러 줄 블록의 한 줄 수정 → 블록 유지");
 
+            foreach (var s in o.Styles) s.Start += "새 첫 줄\n".Length; // 앱의 입력칸처럼 서식 위치도 옮긴다
             o.Text = "새 첫 줄\n" + o.Text; engine.MarkContentChanged(o); await engine.RunOnceAsync(false);
             Check(fake.TextOf(old) == o.Text && Bold(old.Children[1]), "맨 앞에 줄을 넣어도 서식 유지");
             Check(old.Children.Skip(2).Select(c => c.Id).SequenceEqual(ids.Skip(1)), "맨 앞에 넣을 때 나머지 블록은 그대로");
@@ -289,7 +290,7 @@ namespace CoreTests
                 """);
             var up = new NoteStore(oldPath);
             Check(up.Find("a")!.Title == "첫 줄" && up.Find("b")!.Title == "원래 제목", "Notion에 있던 제목은 그대로");
-            Check(up.Find("c")!.Title == "" && up.Find("d")!.Title == "" && up.Data.Folders.SequenceEqual(new[] { "집" }) && up.Data.Version == 2, "빈 제목·폴더 목록");
+            Check(up.Find("c")!.Title == "" && up.Find("d")!.Title == "" && up.Data.Folders.SequenceEqual(new[] { "집" }) && up.Data.Version == 3, "빈 제목·폴더 목록");
 
             Console.WriteLine("[저장/불러오기]");
             store.Save();
@@ -322,6 +323,61 @@ namespace CoreTests
             catch (IOException) { Check(File.ReadAllText(exePath) == "abc", "새 파일이 없으면 되돌림"); }
             Updater.CleanUp(exePath);
             Check(!File.Exists(exePath + ".old"), "예전 파일 정리");
+
+            Console.WriteLine("[굵게·글씨 색·하이라이트]");
+            clock = clock.AddMinutes(5);
+            var f = new Note { Text = "빨간 글\n노란 줄" };
+            f.Styles.Add(new StyleSpan { Start = 0, Length = 2, Bold = true, Color = "red" });
+            store.Add(f); engine.MarkContentChanged(f);
+            await engine.RunOnceAsync(false);
+            var fp = fake.PageOf(f.PageId!);
+            JsonNode Seg(int line, int i) => fp.Children[line].Data!["rich_text"]![i]!;
+            string? ColorAt(int line, int i) => Seg(line, i)["annotations"]?["color"]?.GetValue<string>();
+            bool BoldAt(int line, int i) => Seg(line, i)["annotations"]?["bold"]?.GetValue<bool>() == true;
+            Check(BoldAt(0, 0) && ColorAt(0, 0) == "red" && !BoldAt(0, 1), "새 메모의 서식이 Notion에 감");
+
+            var blockIds = fp.Children.Select(c => c.Id).ToList();
+            f.Styles.Add(new StyleSpan { Start = 5, Length = 2, Color = "yellow_background" });
+            engine.MarkContentChanged(f); await engine.RunOnceAsync(false);
+            Check(ColorAt(1, 0) == "yellow_background" && fp.Children.Select(c => c.Id).SequenceEqual(blockIds) && !f.DirtyContent,
+                "글자는 그대로 두고 서식만 바꿔도 보냄");
+
+            f.Styles.Clear();
+            engine.MarkContentChanged(f); await engine.RunOnceAsync(false);
+            Check(!BoldAt(0, 0) && ColorAt(0, 0) == "default" && ColorAt(1, 0) == "default", "서식 지우기");
+
+            clock = clock.AddMinutes(3);
+            fp.Children[1].Data = JsonNode.Parse("""
+                {"rich_text":[{"type":"text","text":{"content":"노란 줄"},"annotations":{"bold":true,"italic":true,"color":"blue"},"plain_text":"노란 줄"}]}
+                """)!.AsObject();
+            fake.SetProp(fp, "색상", "노랑"); // 수정 시각을 바꾼다
+            updated = 0;
+            await engine.RunOnceAsync(true);
+            Check(updated == 1 && TextStyles.Key(f.Styles, f.Text) == "5,4,b,blue;", "Notion에서 바꾼 서식이 앱에 옴");
+
+            f.Styles[0].Color = "green";
+            engine.MarkContentChanged(f); await engine.RunOnceAsync(false);
+            Check(ColorAt(1, 0) == "green" && Seg(1, 0)["annotations"]!["italic"]!.GetValue<bool>(), "앱에 없는 서식(기울임)은 유지");
+
+            var mixed = new RemoteBlock
+            {
+                Text = "@철수 안녕",
+                Data = """{"rich_text":[{"type":"mention","mention":{"type":"user","user":{"id":"u"}},"plain_text":"@철수"},{"type":"text","text":{"content":" 안녕"},"plain_text":" 안녕"}]}""",
+            };
+            var applied = RichTextMerge.ApplyStyle(RichTextMerge.Merge(mixed, "@철수 안녕!"), "@철수 안녕!",
+                new() { new StyleSpan { Start = 4, Length = 2, Bold = true } });
+            Check(applied[0]!["type"]!.GetValue<string>() == "mention" && applied[0]!["plain_text"] == null &&
+                  applied.Any(x => x!["text"]?["content"]?.GetValue<string>() == "안녕" && x["annotations"]?["bold"]?.GetValue<bool>() == true),
+                "멘션이 있는 줄에 서식 넣기");
+
+            var oldFile = Path.Combine(dir, "v2.json");
+            File.WriteAllText(oldFile, """
+                {"Version":2,"Notes":[{"Id":"a","PageId":"p","Text":"새 줄\n굵게","Remote":{"SyncedText":"굵게",
+                "Blocks":[{"Id":"b","Type":"paragraph","Text":"굵게","Data":"{\"rich_text\":[{\"type\":\"text\",\"text\":{\"content\":\"굵게\"},\"annotations\":{\"bold\":true}}]}"}]}}]}
+                """);
+            var upgraded = new NoteStore(oldFile).Data;
+            Check(upgraded.Version == 3 && TextStyles.Key(upgraded.Notes[0].Styles, upgraded.Notes[0].Text) == "4,2,b,default;" &&
+                  upgraded.Notes[0].Remote.SyncedStyle == "0,2,b,default;", "예전 데이터에 Notion 서식을 가져옴");
 
             Console.WriteLine("[ID 읽기]");
             Check(NotionIds.FromUrlOrId("https://www.notion.so/myws/Sticky-Notes-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d?v=abc") == "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d", "Notion 링크에서 ID");

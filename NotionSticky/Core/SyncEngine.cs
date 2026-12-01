@@ -383,6 +383,8 @@ namespace NotionSticky.Core
             var color = note.Color;
             var folder = note.Folder;
             var title = note.Title;
+            var styles = TextStyles.Normalize(note.Styles, text);
+            var styleKey = TextStyles.Key(styles, text);
 
             if (note.PageId == null)
             {
@@ -393,8 +395,15 @@ namespace NotionSticky.Core
                     return;
                 }
                 var lines = NoteText.SplitLines(text);
+                var paragraphs = new List<JsonObject>();
+                int offset = 0;
+                foreach (var l in lines)
+                {
+                    paragraphs.Add(NotionClient.Paragraph(l, TextStyles.Slice(styles, offset, l.Length)));
+                    offset += l.Length + 1;
+                }
                 var first = new JsonArray();
-                foreach (var l in lines.Take(100)) first.Add(NotionClient.Paragraph(l));
+                foreach (var p in paragraphs.Take(100)) first.Add((JsonNode)p);
                 JsonNode page;
                 try { page = await client.CreatePageAsync(ds, BuildProps(note, includeMeta: true, includeTitle: true), first); }
                 catch (NotionException ex) when (ex.Status == 400)
@@ -412,7 +421,7 @@ namespace NotionSticky.Core
                     for (int i = 100; i < lines.Count; i += 100)
                     {
                         var chunk = new JsonArray();
-                        foreach (var l in lines.Skip(i).Take(100)) chunk.Add(NotionClient.Paragraph(l));
+                        foreach (var p in paragraphs.Skip(i).Take(100)) chunk.Add((JsonNode)p);
                         var created = await client.AppendChildrenAsync(note.PageId, chunk, after);
                         if (created.Count > 0) after = NotionClient.Id(created[^1]);
                     }
@@ -422,6 +431,7 @@ namespace NotionSticky.Core
                 {
                     Blocks = await client.ListTextBlocksAsync(note.PageId),
                     SyncedText = text,
+                    SyncedStyle = styleKey,
                     LastEdited = lastEdited,
                 };
             }
@@ -432,18 +442,22 @@ namespace NotionSticky.Core
                 {
                     try
                     {
-                        if (note.DirtyContent && text != note.Remote.SyncedText)
+                        if (note.DirtyContent &&
+                            (text != note.Remote.SyncedText || styleKey != note.Remote.SyncedStyle))
                         {
-                            await DiffPushAsync(client, note, text);
+                            await DiffPushAsync(client, note, text, styles);
                             // 하위 내용이 있어 지우지 않고 빈 줄로 남긴 블록이 있으면 앱에도 빈 줄을 보여 준다.
                             var actual = NoteText.JoinLines(note.Remote.Blocks.Select(b => b.Text));
                             if (actual != NoteText.Normalize(text) && note.Text == text)
                             {
                                 note.Text = text = actual;
+                                note.Styles = styles = TextStyles.FromBlocks(note.Remote.Blocks);
+                                styleKey = TextStyles.Key(styles, text);
                                 NoteUpdatedRemotely?.Invoke(note);
                             }
                         }
                         note.Remote.SyncedText = text;
+                        if (note.DirtyContent) note.Remote.SyncedStyle = styleKey;
                         // 앱에서 바꾼 속성만 보낸다. 안 바꾼 것은 Notion의 값을 덮어쓰지 않는다.
                         var props = BuildProps(note, note.DirtyMeta, note.DirtyTitle);
                         var page = props.Count > 0
@@ -482,7 +496,7 @@ namespace NotionSticky.Core
             }
 
             // 보내는 동안 사용자가 더 고쳤으면 다시 보내야 하니 dirty 를 유지한다.
-            if (note.Text == text) note.DirtyContent = false;
+            if (note.Text == text && TextStyles.Key(note.Styles, note.Text) == styleKey) note.DirtyContent = false;
             if (note.Color == color && note.Folder == folder) note.DirtyMeta = false;
             if (note.Title == title) note.DirtyTitle = false;
             if (note.DirtyContent || note.DirtyMeta || note.DirtyTitle) SchedulePush(PushDelay);
@@ -492,7 +506,7 @@ namespace NotionSticky.Core
         /// 바뀐 줄만 Notion에 반영한다. 그대로인 줄의 블록은 건드리지 않고,
         /// 그 사이의 바뀐 부분만 고치기/지우기/추가하기를 한다.
         /// </summary>
-        private static async Task DiffPushAsync(NotionClient client, Note note, string text)
+        private static async Task DiffPushAsync(NotionClient client, Note note, string text, List<StyleSpan> styles)
         {
             var pageId = note.PageId!;
             var old = note.Remote.Blocks;
@@ -502,6 +516,29 @@ namespace NotionSticky.Core
             // Notion은 "맨 앞에 넣기"를 못 한다. 맨 앞에 줄을 넣어야 하면 첫 블록 하나만 다시 쓴다.
             if (anchors.Count > 0 && anchors[0].Old == 0 && anchors[0].New > 0) anchors.RemoveAt(0);
             anchors.Add((old.Count, lines.Count));
+
+            // 줄마다의 서식
+            var lineStyles = new List<List<StyleSpan>>();
+            int offset = 0;
+            foreach (var l in lines)
+            {
+                lineStyles.Add(TextStyles.Slice(styles, offset, l.Length));
+                offset += l.Length + 1;
+            }
+
+            bool Same(RemoteBlock b, int i) =>
+                b.Text == lines[i] &&
+                TextStyles.Key(TextStyles.OfBlock(b), b.Text) == TextStyles.Key(lineStyles[i], lines[i]);
+
+            // 기존 블록을 i번째 줄의 글자와 서식으로 고친다.
+            async Task<RemoteBlock> Update(RemoteBlock b, int i)
+            {
+                var rich = RichTextMerge.Merge(b, lines[i]);
+                rich = RichTextMerge.ApplyStyle(rich, lines[i], lineStyles[i]);
+                var updated = await client.UpdateTextBlockAsync(b.Id, b.Type, rich);
+                return NotionClient.ToRemoteBlock(updated)
+                       ?? new RemoteBlock { Id = b.Id, Type = b.Type, Text = lines[i] };
+            }
 
             var result = new List<RemoteBlock>();
             var displaced = new List<RemoteBlock>(); // 고치거나 지운 블록의 원래 모습
@@ -513,12 +550,9 @@ namespace NotionSticky.Core
                 for (int k = 0; k < common; k++)
                 {
                     var b = old[o + k];
-                    var line = lines[n + k];
-                    if (b.Text == line) { result.Add(b); continue; }
+                    if (Same(b, n + k)) { result.Add(b); continue; }
                     displaced.Add(b);
-                    var updated = await client.UpdateTextBlockAsync(b.Id, b.Type, RichTextMerge.Merge(b, line));
-                    result.Add(NotionClient.ToRemoteBlock(updated)
-                               ?? new RemoteBlock { Id = b.Id, Type = b.Type, Text = line });
+                    result.Add(await Update(b, n + k));
                 }
                 for (int k = common; k < oldGap; k++)
                 {
@@ -535,11 +569,22 @@ namespace NotionSticky.Core
                 {
                     var chunk = new JsonArray();
                     var part = toAdd.Skip(i).Take(100).ToList();
-                    foreach (var l in part)
+                    for (int c = 0; c < part.Count; c++)
                     {
+                        var l = part[c];
+                        var style = lineStyles[n + common + i + c];
                         // 자리를 옮긴 줄이면 원래 종류와 서식으로 만든다.
                         var source = l.Length > 0 ? displaced.FirstOrDefault(d => d.Text == l) : null;
-                        chunk.Add((JsonNode)(source != null ? RichTextMerge.CloneBlock(source) : NotionClient.Paragraph(l)));
+                        JsonObject block;
+                        if (source == null) block = NotionClient.Paragraph(l, style);
+                        else
+                        {
+                            block = RichTextMerge.CloneBlock(source);
+                            var data = block[source.Type] as JsonObject ?? (JsonObject)block["paragraph"]!;
+                            var rich = (JsonArray)data["rich_text"]!.DeepClone();
+                            data["rich_text"] = RichTextMerge.ApplyStyle(rich, l, style);
+                        }
+                        chunk.Add((JsonNode)block);
                     }
                     string? after = result.Count > 0 ? result[^1].Id : null;
                     var created = await client.AppendChildrenAsync(pageId, chunk, after);
@@ -551,7 +596,12 @@ namespace NotionSticky.Core
                     if (created.Count < part.Count)
                         throw new NotionException(409, "append_mismatch", "블록 추가 결과가 예상과 다름");
                 }
-                if (nextOld < old.Count) result.Add(old[nextOld]);
+                if (nextOld < old.Count)
+                {
+                    // 글자는 같고 서식만 바뀐 줄
+                    var b = old[nextOld];
+                    result.Add(Same(b, nextNew) ? b : await Update(b, nextNew));
+                }
                 o = nextOld + 1;
                 n = nextNew + 1;
             }
@@ -662,12 +712,17 @@ namespace NotionSticky.Core
                     {
                         PageId = pageId,
                         Text = t,
+                        Styles = TextStyles.FromBlocks(blocks),
                         Folder = remoteFolder,
                         Color = NoteColors.IsValid(remoteColor) ? remoteColor! : NoteColors.Default,
                         IsOpen = false,
                         Title = remoteTitle,
                         DirtyMeta = moved,
-                        Remote = new RemoteState { Blocks = blocks, SyncedText = t, LastEdited = edited },
+                        Remote = new RemoteState
+                        {
+                            Blocks = blocks, SyncedText = t, LastEdited = edited,
+                            SyncedStyle = TextStyles.Key(TextStyles.FromBlocks(blocks), t),
+                        },
                     };
                     if (DateTime.TryParse(page["created_time"]?.GetValue<string>(), out var ct)) note.CreatedAt = ct.ToUniversalTime();
                     note.UpdatedAt = Now();
@@ -691,14 +746,18 @@ namespace NotionSticky.Core
                     var blocks = await client.ListTextBlocksAsync(pageId);
                     var remoteText = NoteText.JoinLines(blocks.Select(b => b.Text));
                     note.Remote.Blocks = blocks;
-                    if (remoteText != note.Remote.SyncedText)
+                    var remoteStyles = TextStyles.FromBlocks(blocks);
+                    var remoteKey = TextStyles.Key(remoteStyles, remoteText);
+                    if (remoteText != note.Remote.SyncedText || remoteKey != note.Remote.SyncedStyle)
                     {
                         if (!note.DirtyContent)
                         {
                             note.Text = remoteText;
+                            note.Styles = remoteStyles;
                             changed = true;
                         }
                         note.Remote.SyncedText = remoteText;
+                        note.Remote.SyncedStyle = remoteKey;
                     }
                     note.Remote.LastEdited = edited;
                 }

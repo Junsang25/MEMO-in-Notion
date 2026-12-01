@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 
@@ -55,7 +56,66 @@ namespace NotionSticky.Core
             return new JsonObject { ["object"] = "block", ["type"] = source.Type, [source.Type] = data };
         }
 
-        private static string TextOf(JsonNode seg) =>
+        /// <summary>
+        /// rich_text 의 굵게와 색을 styles 대로 바꾼다. 링크·기울임·밑줄 같은 다른 서식은 그대로 둔다.
+        /// </summary>
+        public static JsonArray ApplyStyle(JsonArray rich, string text, List<StyleSpan> styles)
+        {
+            var chars = new (bool Bold, string Color)[text.Length];
+            Array.Fill(chars, (false, TextStyles.Default));
+            foreach (var s in styles)
+                for (int i = Math.Max(0, s.Start); i < Math.Min(text.Length, s.Start + s.Length); i++)
+                    chars[i] = (s.Bold, s.Color);
+
+            var result = new JsonArray();
+            int pos = 0;
+            foreach (var seg in rich)
+            {
+                if (seg == null) continue;
+                var content = seg["text"]?["content"]?.GetValue<string>();
+                int length = content?.Length ?? TextOf(seg).Length;
+                int end = Math.Min(text.Length, pos + length);
+                if (content == null)
+                {
+                    // 멘션과 수식은 나눌 수 없어서 첫 글자의 서식을 쓴다.
+                    var item = (JsonObject)seg.DeepClone();
+                    item.Remove("plain_text");
+                    if (pos < end) Annotate(item, chars[pos]);
+                    result.Add((JsonNode)item);
+                }
+                else
+                {
+                    for (int from = pos; from < end;)
+                    {
+                        int to = from + 1;
+                        // 줄바꿈 글자는 앞 구간에 붙인다.
+                        while (to < end && (chars[to] == chars[from] || text[to] == '\n')) to++;
+                        var item = (JsonObject)seg.DeepClone();
+                        item["text"]!["content"] = text.Substring(from, to - from);
+                        item.Remove("plain_text");
+                        Annotate(item, chars[from]);
+                        result.Add((JsonNode)item);
+                        from = to;
+                    }
+                }
+                pos = end;
+            }
+            return result.Count > 100 ? NotionClient.RichText(text) : result;
+        }
+
+        private static void Annotate(JsonObject item, (bool Bold, string Color) style)
+        {
+            var an = item["annotations"] as JsonObject;
+            if (an == null)
+            {
+                if (!style.Bold && style.Color == TextStyles.Default) return;
+                item["annotations"] = an = new JsonObject();
+            }
+            an["bold"] = style.Bold;
+            an["color"] = style.Color;
+        }
+
+        internal static string TextOf(JsonNode seg) =>
             seg["plain_text"]?.GetValue<string>() ?? seg["text"]?["content"]?.GetValue<string>() ?? "";
 
         private static JsonNode? SegmentAt(JsonArray source, int index)
@@ -94,6 +154,7 @@ namespace NotionSticky.Core
                 {
                     item["type"] = type;
                     item[type] = seg[type]!.DeepClone();
+                    item["plain_text"] = text; // 길이를 알기 위해. 보내기 전에 ApplyStyle 이 지운다.
                 }
                 else
                 {

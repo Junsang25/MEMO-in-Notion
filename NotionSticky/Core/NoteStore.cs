@@ -32,6 +32,7 @@ namespace NotionSticky.Core
                 var json = File.ReadAllText(FilePath);
                 Data = JsonSerializer.Deserialize<AppData>(json, Options) ?? new AppData();
                 if (Data.Version < 2) UpgradeToVersion2();
+                if (Data.Version < 3) UpgradeToVersion3();
             }
             catch (Exception)
             {
@@ -55,6 +56,18 @@ namespace NotionSticky.Core
             }
             Data.Folders = Data.Notes.Select(n => n.Folder).Where(f => f.Length > 0).Distinct().ToList();
             Data.Version = 2;
+        }
+
+        /// <summary>서식이 없던 버전의 데이터를 옮긴다. Notion에 있던 서식을 가져와야 고칠 때 지워지지 않는다.</summary>
+        private void UpgradeToVersion3()
+        {
+            foreach (var n in Data.Notes.Concat(Data.Trash))
+            {
+                n.Styles = TextStyles.Align(n.Text, n.Remote.Blocks);
+                var synced = NoteText.JoinLines(n.Remote.Blocks.Select(b => b.Text));
+                n.Remote.SyncedStyle = TextStyles.Key(TextStyles.FromBlocks(n.Remote.Blocks), synced);
+            }
+            Data.Version = 3;
         }
 
         public void Save()

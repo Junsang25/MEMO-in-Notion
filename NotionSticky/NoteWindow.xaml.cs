@@ -44,12 +44,14 @@ namespace NotionSticky
             ApplyFromModel();
             ApplyFont();
 
+            SetupBody();
+
             Loaded += (s, e) =>
             {
                 _ready = true;
                 SaveBounds();
                 Body.Focus();
-                Body.CaretIndex = Body.Text.Length;
+                Body.CaretPosition = Body.Document.ContentEnd;
             };
             LocationChanged += (s, e) => SaveBounds();
             SizeChanged += (s, e) => SaveBounds();
@@ -80,16 +82,8 @@ namespace NotionSticky
             }
             UpdateTitleHint();
 
-            var text = Note.Text.Replace("\n", "\r\n");
-            if (Body.Text != text)
-            {
-                _suppress = true;
-                int caret = Body.CaretIndex;
-                Body.Text = text;
-                Body.CaretIndex = Math.Min(caret, text.Length);
-                _suppress = false;
-            }
             ApplyColor();
+            ShowBody();
             FolderLabel.Text = Note.Folder.Length > 0 ? Note.Folder : "폴더 없음";
             Title = Note.DisplayTitle;
         }
@@ -105,6 +99,8 @@ namespace NotionSticky
             var size = Math.Clamp(s.NoteFontSize, 8, 48);
             Body.FontFamily = TitleBox.FontFamily = TitleHint.FontFamily = family;
             Body.FontSize = size;
+            Body.Document.FontFamily = family;
+            Body.Document.FontSize = size;
             TitleBox.FontSize = TitleHint.FontSize = size + 3;
         }
 
@@ -114,25 +110,19 @@ namespace NotionSticky
             Background = NotePalette.Body(Note.Color);
             Header.Background = NotePalette.Header(Note.Color);
             Body.Foreground = fore;
+            Body.Document.Foreground = fore;
             Body.CaretBrush = fore;
             NewButton.Foreground = fore;
             CloseButton.Foreground = fore;
             MenuButton.Foreground = fore;
             PinButton.Foreground = fore;
+            BoldButton.Foreground = HighlightButton.Foreground = TextColorButton.Foreground = fore;
             FolderButton.Foreground = fore;
             TitleBox.Foreground = fore;
             TitleBox.CaretBrush = fore;
             TitleHint.Foreground = fore;
             Divider.Background = fore;
             Divider.Opacity = 0.15;
-        }
-
-        private void Body_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (_suppress) return;
-            Note.Text = NoteText.Normalize(Body.Text);
-            Title = Note.DisplayTitle;
-            A.OnNoteEdited(Note);
         }
 
         private void UpdateTitleHint() =>
@@ -151,7 +141,7 @@ namespace NotionSticky
         {
             if (e.Key != Key.Enter && e.Key != Key.Down) return;
             Body.Focus();
-            Body.CaretIndex = 0;
+            Body.CaretPosition = Body.Document.ContentStart;
             e.Handled = true;
         }
 
@@ -269,6 +259,7 @@ namespace NotionSticky
             if (Note.Color == name) return;
             Note.Color = name;
             ApplyColor();
+            ShowBody();
             A.OnNoteMetaEdited(Note);
         }
 

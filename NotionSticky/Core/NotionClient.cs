@@ -144,11 +144,16 @@ namespace NotionSticky.Core
             return sb.ToString();
         }
 
-        public static JsonObject Paragraph(string line) => new()
+        public static JsonObject Paragraph(string line, List<StyleSpan>? styles = null) => new()
         {
             ["object"] = "block",
             ["type"] = "paragraph",
-            ["paragraph"] = new JsonObject { ["rich_text"] = RichText(line) },
+            ["paragraph"] = new JsonObject
+            {
+                ["rich_text"] = styles == null || styles.Count == 0
+                    ? RichText(line)
+                    : RichTextMerge.ApplyStyle(RichText(line), line, styles),
+            },
         };
 
         public static string GetPageTitle(JsonNode page)

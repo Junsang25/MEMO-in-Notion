@@ -7,8 +7,8 @@ namespace NotionSticky
     /// <summary>메모 색상별 화면 색 (본문, 위쪽 막대, 글자).</summary>
     public static class NotePalette
     {
-        private static readonly string[] BodyHex = { "#FFF7D1", "#E4F9E0", "#FFE4F1", "#F2E6FF", "#E2F1FF", "#F3F2F1", "#3B3B3B" };
-        private static readonly string[] HeaderHex = { "#FFEB99", "#C9F0C1", "#FFC9E2", "#E3CCFF", "#C7E3FF", "#DEDCDA", "#2A2A2A" };
+        private static readonly string[] BodyHex = { "#FFF8DB", "#EAF7E7", "#FDEBF3", "#F3ECFB", "#E8F3FD", "#F5F5F4", "#333333" };
+        private static readonly string[] HeaderHex = { "#FDEEAA", "#D2EDCC", "#F8D3E4", "#E3D5F5", "#CFE5F9", "#E6E5E3", "#2A2A2A" };
 
         private static int Index(string color)
         {

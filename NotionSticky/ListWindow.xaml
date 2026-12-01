@@ -3,30 +3,50 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Notion Sticky — 메모 목록" Width="560" Height="580" MinWidth="440" MinHeight="300"
         WindowStartupLocation="CenterScreen" Background="#FAFAFA"
-        FontFamily="Segoe UI, Malgun Gothic">
-    <DockPanel Margin="14">
+        FontFamily="{StaticResource UiFont}" FontSize="13" Foreground="{StaticResource TextBrush}">
+    <DockPanel Margin="16">
 
         <DockPanel DockPanel.Dock="Top">
-            <Button DockPanel.Dock="Right" Content="⚙ 설정" Margin="6,0,0,0" Click="Settings_Click" />
-            <Button DockPanel.Dock="Right" Content="+ 새 메모" Click="New_Click" />
-            <TextBlock Text="메모" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Width="34" Padding="0" Margin="6,0,0,0"
+                    ToolTip="설정" Click="Settings_Click">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE713;" FontSize="15" />
+            </Button>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="New_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="11" Margin="0,0,7,0" />
+                    <TextBlock Text="새 메모" />
+                </StackPanel>
+            </Button>
+            <TextBlock Text="메모" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
         </DockPanel>
 
-        <Grid DockPanel.Dock="Top" Margin="0,12,0,0">
-            <TextBox x:Name="SearchBox" Padding="6,4" TextChanged="Filter_Changed" />
-            <TextBlock x:Name="SearchHint" Text="검색…" Margin="10,0,0,0" VerticalAlignment="Center"
+        <Grid DockPanel.Dock="Top" Margin="0,14,0,0">
+            <TextBox x:Name="SearchBox" Padding="30,6,8,6" TextChanged="Filter_Changed" />
+            <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left"
+                       Foreground="#888888" IsHitTestVisible="False" />
+            <TextBlock x:Name="SearchHint" Text="검색" Margin="33,0,0,0" VerticalAlignment="Center"
                        Foreground="#999999" IsHitTestVisible="False" />
         </Grid>
 
         <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <Button DockPanel.Dock="Right" Content="지금 동기화" Click="Sync_Click" />
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#666666"
-                       TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+            <Button DockPanel.Dock="Right" Click="Sync_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE895;" Margin="0,0,7,0" />
+                    <TextBlock Text="지금 동기화" />
+                </StackPanel>
+            </Button>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource SubTextBrush}"
+                       FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
         </DockPanel>
 
         <!-- 왼쪽: 폴더 -->
-        <DockPanel DockPanel.Dock="Left" Width="150" Margin="0,10,10,0">
-            <Button DockPanel.Dock="Bottom" Content="+ 새 폴더" Margin="0,6,0,0" Click="NewFolder_Click" />
+        <DockPanel DockPanel.Dock="Left" Width="150" Margin="0,12,12,0">
+            <Button DockPanel.Dock="Bottom" Style="{StaticResource Quiet}" Margin="0,6,0,0" Click="NewFolder_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="11" Margin="0,0,7,0" />
+                    <TextBlock Text="새 폴더" />
+                </StackPanel>
+            </Button>
             <ListBox x:Name="FolderList" BorderThickness="0" Background="Transparent" AllowDrop="True"
                      HorizontalContentAlignment="Stretch"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -42,6 +62,8 @@
                     <DataTemplate>
                         <DockPanel Margin="2,4" Background="Transparent">
                             <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Opacity="0.5" Margin="6,0,0,0" />
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="{Binding Glyph}"
+                                       Margin="0,0,8,0" Opacity="0.7" />
                             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                     </DataTemplate>
@@ -49,7 +71,8 @@
             </ListBox>
         </DockPanel>
 
-        <ListBox x:Name="NotesList" Margin="0,10,0,0" BorderThickness="0" Background="Transparent"
+        <ListBox x:Name="NotesList" Margin="0,12,0,0" BorderThickness="0" Background="Transparent"
+                 ItemContainerStyle="{StaticResource Card}"
                  HorizontalContentAlignment="Stretch"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  MouseDoubleClick="NotesList_MouseDoubleClick" KeyDown="NotesList_KeyDown"
@@ -65,8 +88,7 @@
             </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <Border Background="{Binding Body}" BorderBrush="{Binding Header}" BorderThickness="0,5,0,0"
-                            Padding="10,8" Margin="0,0,0,6" CornerRadius="2">
+                    <Border Background="{Binding Body}" Padding="12,10" CornerRadius="7">
                         <StackPanel>
                             <DockPanel>
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding When}" FontSize="11"

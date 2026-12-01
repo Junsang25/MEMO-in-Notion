@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="메모" Width="320" Height="320" MinWidth="200" MinHeight="180"
         WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="True"
-        BorderThickness="1" BorderBrush="#33000000"
-        Background="#FFF7D1">
+        BorderThickness="1" BorderBrush="#22000000"
+        Background="#FFF8DB" FontFamily="{StaticResource UiFont}">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0"
                       CornerRadius="0" UseAeroCaptionButtons="False" />
@@ -20,14 +20,13 @@
 
         <Border x:Name="Header" Grid.Row="0" Background="#FFEB99">
             <DockPanel LastChildFill="False">
-                <Button x:Name="NewButton" DockPanel.Dock="Left" Content="+" FontSize="20"
+                <Button x:Name="NewButton" DockPanel.Dock="Left" Content="&#xE710;"
                         ToolTip="새 메모 (Ctrl+N)" Click="NewButton_Click" Style="{StaticResource HeaderButton}" />
-                <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="✕" FontSize="13"
+                <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="&#xE8BB;" FontSize="10"
                         ToolTip="닫기 (Ctrl+W)" Click="CloseButton_Click" Style="{StaticResource HeaderButton}" />
-                <Button x:Name="MenuButton" DockPanel.Dock="Right" Content="⋯"
+                <Button x:Name="MenuButton" DockPanel.Dock="Right" Content="&#xE712;"
                         ToolTip="메뉴" Click="MenuButton_Click" Style="{StaticResource HeaderButton}" />
-                <ToggleButton x:Name="PinButton" DockPanel.Dock="Right" Content="📌" FontSize="13"
-                              ToolTip="항상 위에 표시" Click="PinButton_Click" Style="{StaticResource HeaderToggle}" />
+                <ToggleButton x:Name="PinButton" DockPanel.Dock="Right" ToolTip="항상 위에 표시" Click="PinButton_Click" Style="{StaticResource HeaderToggle}" />
             </DockPanel>
         </Border>
 
@@ -48,10 +47,16 @@
                         <Setter Property="Width" Value="Auto" />
                         <Setter Property="Height" Value="24" />
                         <Setter Property="FontSize" Value="12" />
+                        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
                         <Setter Property="Opacity" Value="0.65" />
                     </Style>
                 </Button.Style>
-                <TextBlock x:Name="FolderLabel" Margin="4,0" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" Margin="4,0">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" FontSize="12" />
+                    <TextBlock x:Name="FolderLabel" Margin="6,0" MaxWidth="200" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="8" />
+                </StackPanel>
             </Button>
         </DockPanel>
 

@@ -16,6 +16,8 @@ namespace NotionSticky
         {
             public string? Folder { get; init; }
             public string Label { get; init; } = "";
+            /// <summary>아이콘 글꼴의 글자: 전체는 목록, 나머지는 폴더.</summary>
+            public string Glyph => Folder == null ? "\uE8FD" : "\uE8B7";
             public int Count { get; init; }
         }
 
@@ -63,7 +65,7 @@ namespace NotionSticky
                     new() { Folder = "", Label = "폴더 없음", Count = notes.Count(n => n.Folder.Length == 0) },
                 };
                 folders.AddRange(A.Folders().Select(f =>
-                    new FolderItem { Folder = f, Label = "📁 " + f, Count = notes.Count(n => n.Folder == f) }));
+                    new FolderItem { Folder = f, Label = f, Count = notes.Count(n => n.Folder == f) }));
                 FolderList.ItemsSource = folders;
                 var current = folders.FirstOrDefault(f => f.Folder == folder) ?? folders[0];
                 FolderList.SelectedItem = current;
@@ -95,8 +97,8 @@ namespace NotionSticky
             if (heading.Length == 0 && preview.Length == 0) preview = NoteText.EmptyTitle;
             if (preview.Length > 300) preview = preview.Substring(0, 300);
             var info = new List<string>();
-            if (n.Folder.Length > 0) info.Add("📁 " + n.Folder);
-            if (n.SyncError != null) info.Add("⚠ 동기화 실패");
+            if (n.Folder.Length > 0) info.Add(n.Folder);
+            if (n.SyncError != null) info.Add("동기화 실패");
             else if (n.PageId == null || n.DirtyContent || n.DirtyMeta || n.DirtyTitle) info.Add("보내는 중");
             if (!n.IsOpen) info.Add("닫힘");
             var local = n.UpdatedAt.ToLocalTime();

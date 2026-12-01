@@ -3,12 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Notion Sticky — Notion 연결 설정" Width="540" Height="760" MinWidth="420" MinHeight="400"
         WindowStartupLocation="CenterScreen" Background="White"
-        FontFamily="Segoe UI, Malgun Gothic" FontSize="13">
+        FontFamily="{StaticResource UiFont}" FontSize="13" Foreground="{StaticResource TextBrush}">
     <DockPanel>
-        <Border DockPanel.Dock="Bottom" BorderBrush="#E5E5E5" BorderThickness="0,1,0,0" Padding="20,10">
+        <Border DockPanel.Dock="Bottom" BorderBrush="#EAEAEA" BorderThickness="0,1,0,0" Padding="24,12"
+                Background="#FAFAFA">
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="닫기" IsCancel="True" Click="Close_Click" />
-                <Button DockPanel.Dock="Right" Content="저장" Margin="0,0,6,0" Click="Save_Click" />
+                <Button DockPanel.Dock="Right" Content="저장" Margin="0,0,8,0" Style="{StaticResource Primary}"
+                        Click="Save_Click" />
                 <Button x:Name="DisconnectButton" DockPanel.Dock="Left" Content="연결 끊기" Click="Disconnect_Click" />
                 <Button x:Name="UpdateButton" DockPanel.Dock="Left" Content="업데이트" Margin="6,0,0,0" Click="Update_Click" />
                 <TextBlock x:Name="UpdateText" VerticalAlignment="Center" Margin="8,0" FontSize="12"
@@ -17,9 +19,9 @@
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="20,16,20,20">
-                <TextBlock Text="Notion 연결" FontSize="22" FontWeight="SemiBold" />
-                <Border Background="#F4F6F8" CornerRadius="4" Padding="10,8" Margin="0,8,0,0">
+            <StackPanel Margin="24,20,24,24">
+                <TextBlock Text="Notion 연결" FontSize="20" FontWeight="SemiBold" />
+                <Border Background="#F5F5F5" CornerRadius="7" Padding="12,10" Margin="0,12,0,0">
                     <TextBlock x:Name="CurrentText" TextWrapping="Wrap" />
                 </Border>
 
@@ -35,7 +37,7 @@
 
                 <!-- 2 -->
                 <TextBlock Style="{StaticResource H2}" Text="2. 토큰 붙여넣기" />
-                <PasswordBox x:Name="TokenBox" Padding="6,5" />
+                <PasswordBox x:Name="TokenBox" />
                 <TextBlock Style="{StaticResource Help}" FontSize="12" Margin="0,4,0,0"
                            Text="토큰은 이 PC에 Windows 암호화(DPAPI)로 저장됩니다. 비워 두면 저장된 토큰을 그대로 씁니다." />
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -69,14 +71,14 @@
                 <TextBlock Style="{StaticResource Help}" Margin="0,12,0,4" Text="또는 Notion 페이지/DB 링크를 붙여넣기:" />
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="이 링크 사용" Margin="6,0,0,0" Click="UseLink_Click" />
-                    <TextBox x:Name="LinkBox" Padding="6,4" />
+                    <TextBox x:Name="LinkBox" />
                 </DockPanel>
 
                 <!-- 5 -->
                 <TextBlock Style="{StaticResource H2}" Text="5. 기타" />
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="Notion 변경 확인 주기(초): " VerticalAlignment="Center" />
-                    <TextBox x:Name="PollBox" Width="60" Padding="4,2" />
+                    <TextBox x:Name="PollBox" Width="60" />
                     <TextBlock Style="{StaticResource Help}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"
                                Text="최소 10초. 앱에서 고친 내용은 주기와 상관없이 바로 보냅니다." />
                 </StackPanel>

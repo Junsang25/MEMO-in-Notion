@@ -147,7 +147,11 @@ namespace NotionSticky
                 Visible = true,
                 Text = "Notion Sticky",
             };
-            var menu = new System.Windows.Forms.ContextMenuStrip();
+            var menu = new System.Windows.Forms.ContextMenuStrip
+            {
+                ShowImageMargin = false,
+                Renderer = new System.Windows.Forms.ToolStripProfessionalRenderer(new TrayColors()) { RoundedEdges = false },
+            };
             menu.Items.Add("새 메모", null, (s, a) => NewNote(null));
             menu.Items.Add("메모 목록", null, (s, a) => ShowList());
             menu.Items.Add("지금 동기화", null, (s, a) => SyncNow());

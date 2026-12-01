@@ -23,6 +23,7 @@ namespace NotionSticky
         public NoteWindow(Note note)
         {
             InitializeComponent();
+            WindowStyling.RoundCorners(this);
             Note = note;
 
             Width = Math.Max(MinWidth, note.Width);
@@ -88,7 +89,7 @@ namespace NotionSticky
                 _suppress = false;
             }
             ApplyColor();
-            FolderLabel.Text = "📁 " + (Note.Folder.Length > 0 ? Note.Folder : "폴더 없음") + " ▾";
+            FolderLabel.Text = Note.Folder.Length > 0 ? Note.Folder : "폴더 없음";
             Title = Note.DisplayTitle;
         }
 
@@ -205,7 +206,7 @@ namespace NotionSticky
             {
                 var swatch = new Rectangle
                 {
-                    Width = 16, Height = 16,
+                    Width = 14, Height = 14, RadiusX = 4, RadiusY = 4,
                     Fill = NotePalette.Header(name),
                     Stroke = Brushes.Gray, StrokeThickness = 0.5,
                 };
@@ -213,6 +214,7 @@ namespace NotionSticky
                 {
                     Header = name,
                     Icon = swatch,
+                    Tag = "swatch",
                     IsCheckable = true,
                     IsChecked = Note.Color == name,
                 };

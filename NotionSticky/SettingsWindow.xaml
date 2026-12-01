@@ -74,6 +74,20 @@
                     <TextBox x:Name="LinkBox" />
                 </DockPanel>
 
+                <TextBlock Style="{StaticResource H2}" Text="메모 글씨" />
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="글씨체" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <ComboBox x:Name="FontBox" Width="220" DisplayMemberPath="Label"
+                              SelectionChanged="Font_Changed" />
+                    <TextBlock Text="크기" VerticalAlignment="Center" Margin="16,0,8,0" />
+                    <ComboBox x:Name="SizeBox" Width="70" SelectionChanged="Font_Changed" />
+                </StackPanel>
+                <Border Background="#FFF8DB" CornerRadius="7" Padding="12,10" Margin="0,8,0,0">
+                    <TextBlock x:Name="FontPreview" Text="메모 글씨 미리보기 Abc 123" TextWrapping="Wrap" />
+                </Border>
+                <TextBlock Style="{StaticResource Help}" FontSize="12" Margin="0,4,0,0"
+                           Text="고르면 모든 메모 창에 바로 적용됩니다. 이 PC에서만 바뀌고 Notion의 글은 그대로입니다." />
+
                 <!-- 5 -->
                 <TextBlock Style="{StaticResource H2}" Text="5. 기타" />
                 <StackPanel Orientation="Horizontal">

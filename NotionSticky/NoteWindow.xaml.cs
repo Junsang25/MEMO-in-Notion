@@ -42,6 +42,7 @@ namespace NotionSticky
             Topmost = note.Pinned;
             PinButton.IsChecked = note.Pinned;
             ApplyFromModel();
+            ApplyFont();
 
             Loaded += (s, e) =>
             {
@@ -91,6 +92,20 @@ namespace NotionSticky
             ApplyColor();
             FolderLabel.Text = Note.Folder.Length > 0 ? Note.Folder : "폴더 없음";
             Title = Note.DisplayTitle;
+        }
+
+        /// <summary>설정에서 고른 글씨체와 크기를 제목과 본문에 쓴다.</summary>
+        public void ApplyFont()
+        {
+            var s = A.Store.Data.Settings;
+            // 고른 글씨체에 한글이 없으면 맑은 고딕으로 보인다.
+            var family = s.NoteFont.Length == 0
+                ? (FontFamily)FindResource("UiFont")
+                : new FontFamily(s.NoteFont + ", Malgun Gothic");
+            var size = Math.Clamp(s.NoteFontSize, 8, 48);
+            Body.FontFamily = TitleBox.FontFamily = TitleHint.FontFamily = family;
+            Body.FontSize = size;
+            TitleBox.FontSize = TitleHint.FontSize = size + 3;
         }
 
         private void ApplyColor()

@@ -85,6 +85,10 @@ namespace NotionSticky.Core
         public string TitleProperty { get; set; } = NotionSchema.TitleName;
         public int PollSeconds { get; set; } = 30;
         public bool StartWithWindows { get; set; }
+        /// <summary>메모 창의 글씨체 이름. 비어 있으면 기본 글씨체.</summary>
+        public string NoteFont { get; set; } = "";
+        /// <summary>메모 본문의 글씨 크기. 제목은 3 더 크다.</summary>
+        public double NoteFontSize { get; set; } = 15;
     }
 
     public class AppData

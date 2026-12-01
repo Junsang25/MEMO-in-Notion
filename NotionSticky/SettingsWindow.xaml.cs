@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
 using NotionSticky.Core;
 
 namespace NotionSticky
@@ -24,6 +26,15 @@ namespace NotionSticky
             public string Label { get; init; } = "";
         }
 
+        private class FontChoice
+        {
+            public string Name { get; init; } = "";   // 비어 있으면 기본 글씨체
+            public string Label { get; init; } = "";
+        }
+
+        private static readonly double[] FontSizes = { 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32 };
+        private bool _fontsReady;
+
         private static App A => App.Instance;
         private AppSettings S => A.Store.Data.Settings;
 
@@ -32,7 +43,52 @@ namespace NotionSticky
             InitializeComponent();
             PollBox.Text = S.PollSeconds.ToString();
             StartupCheck.IsChecked = S.StartWithWindows;
+            LoadFonts();
             UpdateCurrent();
+        }
+
+        // ---------- 메모 글씨 ----------
+
+        private void LoadFonts()
+        {
+            var korean = XmlLanguage.GetLanguage("ko-kr");
+            var fonts = Fonts.SystemFontFamilies
+                .Select(f => new FontChoice
+                {
+                    Name = f.Source,
+                    Label = f.FamilyNames.TryGetValue(korean, out var name) ? name : f.Source,
+                })
+                .OrderBy(f => f.Label, StringComparer.CurrentCulture)
+                .ToList();
+            fonts.Insert(0, new FontChoice { Name = "", Label = "기본" });
+            FontBox.ItemsSource = fonts;
+            FontBox.SelectedItem = fonts.FirstOrDefault(f => f.Name == S.NoteFont) ?? fonts[0];
+
+            SizeBox.ItemsSource = FontSizes.Contains(S.NoteFontSize)
+                ? FontSizes
+                : FontSizes.Append(S.NoteFontSize).OrderBy(v => v).ToArray();
+            SizeBox.SelectedItem = S.NoteFontSize;
+
+            _fontsReady = true;
+            ShowFontPreview();
+        }
+
+        private void ShowFontPreview()
+        {
+            FontPreview.FontFamily = S.NoteFont.Length == 0
+                ? (FontFamily)FindResource("UiFont")
+                : new FontFamily(S.NoteFont + ", Malgun Gothic");
+            FontPreview.FontSize = Math.Clamp(S.NoteFontSize, 8, 48);
+        }
+
+        private void Font_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_fontsReady) return;
+            if (FontBox.SelectedItem is FontChoice font) S.NoteFont = font.Name;
+            if (SizeBox.SelectedItem is double size) S.NoteFontSize = size;
+            ShowFontPreview();
+            foreach (var window in A.OpenWindows) window.ApplyFont();
+            A.SaveSoon();
         }
 
         private void UpdateCurrent()
